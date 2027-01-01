@@ -55,6 +55,7 @@ class HierarchyBidInfo:
     copy_timestamp: Any | None = None
     folders: dict[str, HierarchyFolderInfo] = field(default_factory=dict)
     pages_without_folder: list[HierarchyPageInfo] = field(default_factory=list)
+    guid: str = ""
 
 
 @dataclass

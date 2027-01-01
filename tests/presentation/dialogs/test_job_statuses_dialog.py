@@ -10,8 +10,10 @@ from PySide6 import QtCore, QtWidgets
 from PySide6.QtTest import QTest
 from shiboken6 import delete
 
+from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.cover_sheet import JobStatus
 from ost_visualizer.domain.entities.identity_refs import UsedItems
+from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.dialogs.job_statuses_dialog import (
     JobStatusesDialog,
     JobStatusesDialogCallbacks,
@@ -23,6 +25,9 @@ from ost_visualizer.presentation.texts import (
     JOB_STATUSES_DIALOG_BUTTON_MOVE_UP,
     JOB_STATUSES_DIALOG_HEADER_DESCRIPTION,
     JOB_STATUSES_DIALOG_HEADER_LOCK_PROJECT,
+)
+from ost_visualizer.shared.texts import (
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
 )
 from tests.helpers.workspace_state import (
     with_workspace_state,
@@ -303,7 +308,7 @@ class JobStatusesOrderAndLockTests(unittest.TestCase):
             ),
             **options,
         )
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(delete, dialog)
         self.addCleanup(dialog.cleanup)
         dialog.show()
         return dialog, saves
@@ -632,6 +637,58 @@ class JobStatusesUnsavedChangesTests(unittest.TestCase):
         self.assertTrue(dialog.isVisible())
         self.assertEqual(dialog.tree.topLevelItem(0).text(1), "Opened")
 
+    def test_another_error_keeps_the_window_and_the_typed_name(self):
+        dialog = self._dialog(save_fn=Mock(side_effect=OSError("driver text")))
+        self._rename(dialog)
+        with patch(f"{_DIALOG_MODULE}.show_warning") as warning:
+            dialog.btn_select.click()
+        warning.assert_called_once()
+        self.assertTrue(dialog.isVisible())
+        self.assertEqual(dialog.tree.topLevelItem(0).text(1), "Opened")
+
+    def test_an_uncertain_save_closes_the_window_after_one_message(self):
+        self.question.return_value = True
+
+        def add(dialog):
+            dialog._on_new_with_name("Won")
+            dialog.btn_select.click()
+
+        def delete_first(dialog):
+            dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+            with patch(
+                f"{_DIALOG_MODULE}.confirm_multi_delete", return_value=[("Open", "1")]
+            ):
+                dialog.btn_delete.click()
+
+        def rename_and_x(dialog):
+            self._rename(dialog)
+            dialog.close()
+
+        for menu_mode in (True, False):
+            for name, act in (
+                ("new", add),
+                ("delete", delete_first),
+                *([("x", rename_and_x)] if menu_mode else []),
+            ):
+                with (
+                    self.subTest(menu_mode=menu_mode, act=name),
+                    patch(f"{_DIALOG_MODULE}.show_warning") as warning,
+                ):
+                    error = RuntimeError(
+                        UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
+                    )
+                    save = Mock(side_effect=error)
+                    dialog = self._dialog(menu_mode=menu_mode, save_fn=save)
+                    act(dialog)
+                    warning.assert_called_once_with(
+                        dialog, "Job Statuses", str(error), error
+                    )
+                    self.assertFalse(dialog.isVisible())
+                    self.assertEqual(
+                        dialog.result(), QtWidgets.QDialog.DialogCode.Rejected
+                    )
+                    save.assert_called_once()
+
     def test_a_queued_save_closes_the_window_only_when_it_is_stored(self):
         self.question.return_value = True
         sent = []
@@ -657,6 +714,252 @@ class JobStatusesUnsavedChangesTests(unittest.TestCase):
         self.question.assert_not_called()
         self.assertFalse(dialog.isVisible())
         self.assertEqual(self.saves, [])
+
+
+class JobStatusesOfAnotherUserTests(unittest.TestCase):
+    OPENED = (("1", "Open", False), ("2", "Bid", False), ("3", "Won", True))
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def setUp(self):
+        self.bus = EventBus()
+        self.stored = self._statuses(*self.OPENED)
+        self.saves = []
+
+    @staticmethod
+    def _statuses(*rows):
+        return [JobStatus(*row, place) for place, row in enumerate(rows, start=1)]
+
+    def _save(self, changes):
+        self.saves.append(deepcopy(changes))
+        return {}
+
+    def _dialog(self, *, menu_mode=True, **callbacks):
+        dialog = JobStatusesDialog(
+            FakeIconProvider(),
+            job_statuses=self.stored,
+            menu_mode=menu_mode,
+            callbacks=JobStatusesDialogCallbacks(
+                **{
+                    "save_fn": self._save,
+                    "event_bus": self.bus,
+                    "database_id": "db",
+                    "reload_fn": lambda: self.stored,
+                    **callbacks,
+                }
+            ),
+        )
+        self.addCleanup(delete, dialog)
+        self.addCleanup(dialog.cleanup)
+        dialog.show()
+        return dialog
+
+    def _change(self, *rows, database_id="db", families=("job_statuses",)):
+        self.stored = self._statuses(*rows)
+        self.bus.publish(
+            AppEvents.REMOTE_MASTER_DATA_CHANGED,
+            database_id=database_id,
+            families=list(families),
+        )
+
+    def _box(self, dialog, row):
+        holder = dialog.tree.itemWidget(dialog.tree.topLevelItem(row), 0)
+        return holder.findChild(QtWidgets.QCheckBox)
+
+    def _shown(self, dialog):
+        return [
+            (
+                dialog.tree.topLevelItem(row).data(1, dialog._UID_ROLE),
+                dialog.tree.topLevelItem(row).text(1),
+                self._box(dialog, row).isChecked(),
+            )
+            for row in range(dialog.tree.topLevelItemCount())
+        ]
+
+    def _selected(self, dialog):
+        return [item.text(1) for item in dialog.tree.selectedItems()]
+
+    def test_deleted_added_renamed_locked_and_moved_statuses_are_shown(self):
+        for menu_mode in (True, False):
+            for name, rows in (
+                ("deleted", self.OPENED[1:]),
+                ("added in the middle", (*self.OPENED[:1], ("4", "New", True))),
+                ("renamed", (("1", "Opened", False), *self.OPENED[1:])),
+                ("locked", (("1", "Open", True), *self.OPENED[1:])),
+                ("moved", (self.OPENED[2], self.OPENED[0], self.OPENED[1])),
+                ("nothing left", ()),
+            ):
+                with self.subTest(name, menu_mode=menu_mode):
+                    self.stored = self._statuses(*self.OPENED)
+                    dialog = self._dialog(menu_mode=menu_mode)
+                    self._change(*rows)
+                    self.assertEqual(self._shown(dialog), list(rows))
+                    self.assertFalse(dialog._has_unsaved_changes())
+                    self.assertEqual(
+                        [
+                            (row.uid, row.name, row.locked, row.sequence)
+                            for row in dialog.get_result().items
+                        ],
+                        [(*row, place) for place, row in enumerate(rows, start=1)],
+                    )
+
+    def test_only_a_readable_change_of_this_list_is_followed(self):
+        dialog = self._dialog()
+        unreadable = self._dialog(reload_fn=lambda: None)
+        self._change(*self.OPENED[1:], database_id="other")
+        self._change(*self.OPENED[1:], families=("employees",))
+        self.assertEqual(self._shown(dialog), list(self.OPENED))
+        self._change(*self.OPENED[1:])
+        self.assertEqual(self._shown(unreadable), list(self.OPENED))
+        self.assertEqual(self._shown(dialog), list(self.OPENED[1:]))
+        dialog.cleanup()
+        self._change(*self.OPENED)
+        self.assertEqual(self._shown(dialog), list(self.OPENED[1:]))
+
+    def test_a_saved_window_ignores_later_changes(self):
+        dialog = self._dialog(save_fn=lambda _changes: {"new_0": "9"})
+        dialog._on_new_with_name("Mine")
+        dialog.btn_select.click()
+        self._change(*self.OPENED, ("9", "Mine", False))
+        self.assertEqual(
+            [row.uid for row in dialog.get_result().items], ["1", "2", "3", "9"]
+        )
+
+    def test_typed_changes_stay_and_are_saved_with_the_new_list(self):
+        dialog = self._dialog()
+        dialog.tree.topLevelItem(0).setText(1, "Typed")
+        self._box(dialog, 1).click()
+        dialog._on_new_with_name("Mine")
+        self._change(
+            ("1", "Other", True), ("4", "Added", False), ("2", "Bid now", False)
+        )
+        self.assertEqual(
+            self._shown(dialog),
+            [
+                ("1", "Typed", True),
+                ("4", "Added", False),
+                ("2", "Bid now", True),
+                ("new_0", "Mine", False),
+            ],
+        )
+        self.assertEqual(self._selected(dialog), ["Mine"])
+        self.assertTrue(dialog._has_unsaved_changes())
+        dialog.btn_select.click()
+        (changes,) = self.saves
+        self.assertEqual(
+            [
+                (row["uid"], row["name"], row["locked"], row["sequence"])
+                for row in changes["updated"] + changes["new"]
+            ],
+            [
+                ("1", "Typed", True, 1),
+                ("2", "Bid now", True, 3),
+                ("4", "Added", False, 2),
+                ("new_0", "Mine", False, 4),
+            ],
+        )
+
+    def test_an_order_changed_here_stays(self):
+        dialog = self._dialog()
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+        dialog.btn_move_down.click()
+        dialog._on_new_with_name("Mine")
+        self._change(self.OPENED[2], ("4", "Added", False), *self.OPENED[:2])
+        self.assertEqual(
+            [name for _uid, name, _locked in self._shown(dialog)],
+            ["Bid", "Open", "Won", "Mine", "Added"],
+        )
+        self.assertEqual(self._selected(dialog), ["Mine"])
+        self.assertTrue(dialog._has_unsaved_changes())
+
+    def test_the_order_of_another_user_is_followed_after_an_own_delete(self):
+        dialog = self._dialog()
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+        with patch(
+            f"{_DIALOG_MODULE}.confirm_multi_delete", return_value=[("Open", "1")]
+        ):
+            dialog.btn_delete.click()
+        self._change(self.OPENED[2], self.OPENED[1])
+        self.assertEqual(self._shown(dialog), [self.OPENED[2], self.OPENED[1]])
+
+    def test_the_selection_stays_on_its_status_and_never_moves_to_another(self):
+        for name, selected, rows, left in (
+            ("another deleted", ("Won",), self.OPENED[1:], ["Won"]),
+            ("selected deleted", ("Open",), self.OPENED[1:], []),
+            ("one of two deleted", ("Open", "Won"), self.OPENED[1:], ["Won"]),
+            ("moved", ("Won",), self.OPENED[::-1], ["Won"]),
+        ):
+            with self.subTest(name):
+                self.stored = self._statuses(*self.OPENED)
+                dialog = self._dialog(menu_mode=False)
+                for row, (_uid, text, _locked) in enumerate(self.OPENED):
+                    if text == selected[0]:
+                        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(row))
+                for row, (_uid, text, _locked) in enumerate(self.OPENED):
+                    dialog.tree.topLevelItem(row).setSelected(text in selected)
+                self._change(*rows)
+                current = dialog.tree.currentItem()
+                self.assertEqual(
+                    current.text(1) if current else None,
+                    selected[0] if selected[0] in left else None,
+                )
+                self.assertEqual(self._selected(dialog), left)
+                self.assertEqual(dialog.btn_select.isEnabled(), len(left) == 1)
+                self.assertEqual(dialog.btn_delete.isEnabled(), bool(left))
+
+    def test_the_filter_covers_the_new_rows(self):
+        dialog = self._dialog()
+        dialog.edit_find.setText("won")
+        self._change(*self.OPENED, ("4", "Lost", False), ("5", "Won twice", False))
+        self.assertEqual(
+            [
+                dialog.tree.topLevelItem(row).text(1)
+                for row in range(dialog.tree.topLevelItemCount())
+                if not dialog.tree.topLevelItem(row).isHidden()
+            ],
+            ["Won", "Won twice"],
+        )
+
+    def test_a_name_being_typed_survives_another_users_change(self):
+        dialog = self._dialog()
+        dialog.tree.editItem(dialog.tree.topLevelItem(1), 1)
+        editor = dialog.tree.viewport().findChild(QtWidgets.QLineEdit)
+        editor.setText("Being typed")
+        self._change(*self.OPENED[1:], ("4", "Added", False))
+        self.assertEqual(editor.text(), "Being typed")
+        QTest.keyClick(editor, QtCore.Qt.Key.Key_Return)
+        self.app.processEvents()
+        self.assertEqual(self._shown(dialog)[0], ("2", "Being typed", False))
+
+    def test_a_blocked_window_shows_new_rows_it_does_not_let_change(self):
+        dialog = self._dialog()
+        editable = QtCore.Qt.ItemFlag.ItemIsEditable
+        self._change(("1", "Opened", False), *self.OPENED[1:])
+        self.assertTrue(self._box(dialog, 0).isEnabled())
+        self.assertTrue(dialog.tree.topLevelItem(0).flags() & editable)
+        dialog.set_interactive(False)
+        self._change(*self.OPENED, ("4", "Added", False))
+        self.assertFalse(self._box(dialog, 3).isEnabled())
+        self.assertFalse(dialog.tree.topLevelItem(3).flags() & editable)
+        dialog.set_interactive(True)
+        self.assertTrue(self._box(dialog, 3).isEnabled())
+        self.assertTrue(dialog.tree.topLevelItem(3).flags() & editable)
+
+    def test_the_own_queued_delete_and_its_announced_change_remove_the_row_once(self):
+        def save_async(_changes, completed):
+            self._change(*self.OPENED[1:])
+            completed(True, {})
+            return True
+
+        dialog = self._dialog(save_async_fn=save_async)
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+        with patch(
+            f"{_DIALOG_MODULE}.confirm_multi_delete", return_value=[("Open", "1")]
+        ):
+            dialog.btn_delete.click()
+        self.assertEqual(self._shown(dialog), list(self.OPENED[1:]))
 
 
 class JobStatusesDialogLayoutTests(unittest.TestCase):

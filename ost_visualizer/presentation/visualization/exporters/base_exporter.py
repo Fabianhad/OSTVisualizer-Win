@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from ....domain.dtos.mesh_metadata_dto import MeshMetadata
 
 _INACTIVE_NAME_SUFFIX = "_Inactive"
-_MAX_MATERIAL_NAME_LENGTH = 255
+MAX_MATERIAL_NAME_LENGTH = 255
 _CONTROL_CHARACTERS = dict.fromkeys((*range(0x20), 0x7F), "_")
 
 
@@ -141,11 +141,16 @@ class BaseExporter(ABC):
             colored_by_condition.setdefault(condition_uid, []).append(
                 (takeoff, color_entry.hex)
             )
-        material_names = {
-            uid: self._material_name(uid, bid_conditions[uid])
-            for uid in colored_by_condition
-        }
-        used_names = {name.casefold() for name in material_names.values()}
+        material_names = {}
+        used_names = set()
+        for uid in colored_by_condition:
+            material_name = self._material_name(uid, bid_conditions[uid])
+            if material_name.casefold() in used_names:
+                material_name = self._unused_material_name(
+                    material_name, "", used_names
+                )
+            used_names.add(material_name.casefold())
+            material_names[uid] = material_name
         takeoffs_by_group = {}
         materials_info = {}
         for uid, colored_takeoffs in colored_by_condition.items():
@@ -154,8 +159,8 @@ class BaseExporter(ABC):
             for hex_color, takeoffs in takeoffs_by_color.items():
                 material_name = material_names[uid]
                 if len(takeoffs_by_color) > 1 and hex_color == inactive_object_color:
-                    material_name = self._inactive_material_name(
-                        material_name, used_names
+                    material_name = self._unused_material_name(
+                        material_name, _INACTIVE_NAME_SUFFIX, used_names
                     )
                     used_names.add(material_name.casefold())
                 group_key = (uid, hex_color)
@@ -197,15 +202,15 @@ class BaseExporter(ABC):
         return self._sanitize_material_name(f"{cdn_type}_{label}_{condition_uid[:8]}")
 
     @staticmethod
-    def _inactive_material_name(material_name: str, used_names: set[str]) -> str:
+    def _unused_material_name(
+        material_name: str, name_suffix: str, used_names: set[str]
+    ) -> str:
         suffixes = (
-            _INACTIVE_NAME_SUFFIX
-            if number == 1
-            else f"{_INACTIVE_NAME_SUFFIX}_{number}"
+            name_suffix if number == 1 else f"{name_suffix}_{number}"
             for number in count(1)
         )
         candidates = (
-            material_name[: _MAX_MATERIAL_NAME_LENGTH - len(suffix)] + suffix
+            material_name[: MAX_MATERIAL_NAME_LENGTH - len(suffix)] + suffix
             for suffix in suffixes
         )
         return next(name for name in candidates if name.casefold() not in used_names)

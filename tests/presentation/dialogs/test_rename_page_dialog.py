@@ -283,7 +283,7 @@ class RenamePageSaveTests(unittest.TestCase):
             lambda uid, name: self.saved.append((uid, name)) or saves,
             **options,
         )
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(delete, dialog)
         dialog.show()
         return dialog
 

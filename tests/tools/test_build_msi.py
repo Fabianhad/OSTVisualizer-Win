@@ -588,6 +588,10 @@ class ScopeFollowingContentTests(_GeneratedPackage):
                 ],
                 "OST Visualizer",
             )
+            self.assertEqual(
+                entries[(f"Software\\Classes\\{prog_id}\\DefaultIcon", None)],
+                "[INSTALLDIR]Visualizer.exe,0",
+            )
         key_paths = [
             value
             for value in association.iter(f"{WIX}RegistryValue")

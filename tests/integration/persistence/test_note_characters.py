@@ -12,6 +12,9 @@ from ost_visualizer.application.dtos.create_condition_spec_dto import (
     CreateConditionSpec,
 )
 from ost_visualizer.application.dtos.import_result import ImportStatus
+from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
+    InsertAnnotationSpec,
+)
 from ost_visualizer.application.dtos.update_condition_dto import UpdateConditionDto
 from ost_visualizer.application.utils.user_text import shared_user_text
 from ost_visualizer.domain.services import uom_service
@@ -190,6 +193,38 @@ class _NoteCharacters:
                 message = self.refused_import(path, target)
                 self.assertIn('"\u03a9" (U+03A9)', message)
                 self.assertEqual(self.stored(target, "Bids", "Notes"), [], number)
+
+    def test_an_import_with_a_text_or_callout_that_cannot_be_stored_is_refused(self):
+        ((page,),) = self.execute(self.source, "SELECT [UID] FROM [BidPages]")
+        target = self.database("target")
+        for kind, table, position in (
+            ("text", "BidTexts", [1.0, 2.0, 80.0, 24.0, 0.0]),
+            ("callout", "BidCallOuts", [1.0, 2.0, 80.0, 24.0, 5.0, 6.0]),
+        ):
+            with self.subTest(kind=kind):
+                self.execute(self.source, "DELETE FROM [BidTexts]")
+                self.writer(self.source).insert_annotations(
+                    self.source,
+                    self.bid,
+                    [
+                        InsertAnnotationSpec(
+                            page_uid=str(page),
+                            annotation_type=kind,
+                            position=position,
+                            color="#123456",
+                            width=1,
+                            properties={"Text": "ohm sign here"},
+                        )
+                    ],
+                )
+                path = self.export()
+                exported = path.read_text(encoding="utf-8")
+                self.assertEqual(exported.count("ohm sign here"), 1)
+                path.write_text(
+                    exported.replace("ohm sign here", _OHM), encoding="utf-8"
+                )
+                self.assertIn('"\u03a9" (U+03A9)', self.refused_import(path, target))
+                self.assertEqual(self.stored(target, table, "Name"), [])
 
 
 @skips.requires_access

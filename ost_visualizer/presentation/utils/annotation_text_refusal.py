@@ -7,6 +7,7 @@ from ...domain.services.annotation_text_storage import (
     first_unstorable_character_in_annotations,
 )
 from ..texts import (
+    ANNOTATION_TEXT_REFUSAL_MESSAGE_ANNOTATION_TEXT_CANNOT_BE_EMPTY,
     ANNOTATION_TEXT_REFUSAL_MESSAGE_THE_ANNOTATION_TEXT_WAS_NOT_SAVED,
     ANNOTATION_TEXT_REFUSAL_MESSAGE_THE_NOTES_WERE_NOT_SAVED,
     ANNOTATION_TEXT_REFUSAL_TITLE_ANNOTATION_TEXT,
@@ -37,6 +38,15 @@ def refuse_unstorable_notes(parent: QtWidgets.QWidget, notes: str) -> bool:
         first_unstorable_annotation_character(notes),
         ANNOTATION_TEXT_REFUSAL_TITLE_NOTES,
         ANNOTATION_TEXT_REFUSAL_MESSAGE_THE_NOTES_WERE_NOT_SAVED,
+    )
+
+
+def show_blank_annotation_text(parent: QtWidgets.QWidget) -> None:
+    show_warning(
+        parent,
+        ANNOTATION_TEXT_REFUSAL_TITLE_ANNOTATION_TEXT,
+        ANNOTATION_TEXT_REFUSAL_MESSAGE_ANNOTATION_TEXT_CANNOT_BE_EMPTY,
+        validation=True,
     )
 
 

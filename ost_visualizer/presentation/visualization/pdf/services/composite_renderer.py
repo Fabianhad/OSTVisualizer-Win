@@ -36,7 +36,9 @@ class CompositeRenderer:
         wait_for_in_flight: bool = True,
     ) -> QImage | None:
         page = replace(
-            page.overlay_frame(),
+            page.overlay_frame(
+                self._page_cache.get_page_size(page.image_path, page.page_index)
+            ),
             overlay_rect=(
                 tuple(page.overlay_rect) if page.overlay_rect is not None else None
             ),
@@ -327,7 +329,9 @@ class CompositeRenderer:
         wait_for_in_flight: bool = True,
     ) -> QImage | None:
         page = replace(
-            page.overlay_frame(),
+            page.overlay_frame(
+                self._page_cache.get_page_size(page.image_path, page.page_index)
+            ),
             overlay_rect=(
                 tuple(page.overlay_rect) if page.overlay_rect is not None else None
             ),

@@ -4,9 +4,12 @@ from PySide6 import QtWidgets
 
 _LOADED_PROPERTY = "name_loaded"
 _ENTERED_PROPERTY = "name_entered"
+_RELEASED_PROPERTY = "name_released"
 
 
 class NameDelegate(QtWidgets.QStyledItemDelegate):
+    _storing: QtWidgets.QWidget | None = None
+
     def setEditorData(self, editor, index) -> None:
         if not editor.property(_LOADED_PROPERTY):
             super().setEditorData(editor, index)
@@ -14,7 +17,17 @@ class NameDelegate(QtWidgets.QStyledItemDelegate):
 
     def setModelData(self, editor, model, index) -> None:
         editor.setProperty(_ENTERED_PROPERTY, True)
+        self._storing = editor
         super().setModelData(editor, model, index)
+        self._storing = None
+        if editor.property(_RELEASED_PROPERTY):
+            editor.deleteLater()
+
+    def destroyEditor(self, editor, index) -> None:
+        if editor is self._storing:
+            editor.setProperty(_RELEASED_PROPERTY, True)
+        else:
+            super().destroyEditor(editor, index)
 
 
 class TypedText(NamedTuple):

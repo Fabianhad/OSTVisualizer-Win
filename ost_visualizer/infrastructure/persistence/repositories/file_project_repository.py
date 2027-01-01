@@ -256,6 +256,11 @@ class FileProjectRepository(IProjectRepository):
                 result.hierarchy = self._current_hierarchy.data
         return result
 
+    def _log_failed_reload(self, file_path: str, error: Exception) -> None:
+        self.logger.error(
+            "Error refreshing database %s: %s", file_path, type(error).__name__
+        )
+
     def _log_unsupported_schema(self, file_path: str, error: Exception) -> None:
         self.logger.error("Unsupported MDB schema for %s: %s", file_path, error)
 
@@ -374,9 +379,7 @@ class FileProjectRepository(IProjectRepository):
                     reason=_read_failure_message(exc)
                 )
             )
-            self.logger.error(
-                "Error refreshing database %s: %s", file_path, exc, exc_info=True
-            )
+            self._log_failed_reload(file_path, exc)
             return FileLoadResult(success=False, error_message=error_message)
         if result.success:
             with self._state_lock:

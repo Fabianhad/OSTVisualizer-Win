@@ -237,6 +237,12 @@ class PlanInlineTextToolbarWorkflowTests(unittest.TestCase):
             QtCore.Qt.KeyboardModifier.NoModifier,
             target,
         )
+        QtTest.QTest.mouseRelease(
+            view.viewport(),
+            QtCore.Qt.MouseButton.LeftButton,
+            QtCore.Qt.KeyboardModifier.NoModifier,
+            target,
+        )
         QApplication.processEvents()
         self.assertTrue(view.is_text_annotation_inline_edit_active())
         self.assertEqual(view._editing_text_annotation_uid, "a1")

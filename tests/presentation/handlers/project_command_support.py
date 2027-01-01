@@ -85,6 +85,7 @@ class _ConditionDuplicateRefreshFailedWriteService:
 
 class _PartialPasteWriteService:
     def __init__(self):
+        self.next_project_uids = []
         self.duplicate_results = ["copy-1", None]
         self.duplicate_calls = []
         self.reloads = []
@@ -94,11 +95,13 @@ class _PartialPasteWriteService:
     def uses_sql_collaboration_mutations(_database_id):
         return False
 
-    def duplicate_bid(self, file_path, bid_uid, reload=False):
+    def duplicate_bid_result(
+        self, file_path, bid_uid, reload=False, *, next_project_uid=None
+    ):
+        self.next_project_uids = [*self.next_project_uids, next_project_uid]
         self.duplicate_calls.append((file_path, bid_uid, reload))
-        if self.duplicate_results:
-            return self.duplicate_results.pop(0)
-        return None
+        copy = self.duplicate_results.pop(0) if self.duplicate_results else None
+        return WriteReloadResult(copy, copy is not None, copy is not None)
 
     def move_bids(
         self,
@@ -224,6 +227,9 @@ class _DeleteBidUiState:
 
 
 class _FakeDeferredPersistence:
+    def replaced_refusals(self):
+        return 0
+
     def __init__(self):
         self.cancelled_bid_selected_pages = []
         self.cancelled_bid_selected_page_files = []

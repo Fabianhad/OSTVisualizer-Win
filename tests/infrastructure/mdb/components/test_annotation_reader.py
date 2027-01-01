@@ -1352,6 +1352,23 @@ class SqliteBackedAnnotationReaderTests(unittest.TestCase):
                 expected = ("50", True) if layered else ("99", False)
                 self.assertEqual((annotation.layer_uid, annotation.visible), expected)
 
+    def test_only_a_row_with_an_empty_layer_column_was_stored_without_a_layer(self):
+        position = encode_position([0.0, 0.0, 10.0, 10.0])
+        for table, columns in _SQLITE_READER_DDL.items():
+            layered = "BidLayerUID" in columns.split(", ")
+            for layer_uid in (None, 50):
+                with self.subTest(table=table, layer_uid=layer_uid):
+                    conn = self._database()
+                    self._insert(
+                        conn,
+                        table,
+                        **self._row_values(table, 1, 1, position, layer_uid=layer_uid),
+                    )
+                    (annotation,) = self._read(conn).values()
+                    self.assertIs(
+                        annotation.stored_without_layer, layered and layer_uid is None
+                    )
+
     def test_rows_without_a_position_are_skipped_in_every_table(self):
         position = encode_position([0.0, 0.0, 10.0, 10.0])
         for table in _SQLITE_READER_DDL:

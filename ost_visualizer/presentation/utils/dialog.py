@@ -27,6 +27,7 @@ from .messagebox import (
     save_failure_message,
     show_warning,
 )
+from .uncertain_save import is_uncertain_save
 
 
 def authoritative_save_is_current(
@@ -475,6 +476,8 @@ class BasePickerDialog(BaseListDialog):
             return self._save_fn(changes)
         except Exception as exc:
             show_warning(self, self._window_title, save_failure_message(exc), exc)
+            if is_uncertain_save(exc):
+                self.reject()
             return None
 
     def _pre_save(self) -> None:

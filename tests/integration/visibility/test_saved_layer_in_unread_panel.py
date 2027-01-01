@@ -35,7 +35,7 @@ DOORS = ("12", "Doors", 3)
 NOT_REFRESHED = (
     "Refresh Error",
     (
-        "The layer was created and is shown in the list, but the rest of the list "
+        "The layer was created and added to the list, but the rest of the list "
         "could not be refreshed."
     ),
 )

@@ -19,7 +19,17 @@ from ....shared.texts import (
     OST_IMPORTER_LOG_DISCARDED_STALE_NAMED_VIEW_S_AND,
     OST_IMPORTER_LOG_REJECTING_OST_IMPORT_BECAUSE_IT_CONTAINS,
     OST_IMPORTER_LOG_SKIPPING_INVALID_TAKEOFF_S_DURING_OST,
+    OST_IMPORTER_MESSAGE_CONDITION_ON_A_PAGE_WITHOUT_A_NAME_CUTOUT,
+    OST_IMPORTER_MESSAGE_CONDITION_ON_THE_PAGE_CUTOUT,
+    OST_IMPORTER_MESSAGE_CONDITION_WITHOUT_A_NAME_ON_A_PAGE_CUTOUT,
+    OST_IMPORTER_MESSAGE_CONDITION_WITHOUT_A_NAME_ON_THE_PAGE_CUTOUT,
     OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
+    OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_AN_AREA,
+    OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_NEITHER_A_NAME,
+    OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_TAKEOFF_OF_THE_CONDITION,
+    OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_TAKEOFF_ON_A_PAGE_THAT,
+    OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_TAKEOFF_ON_THE_PAGE,
+    OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_THE_AREA,
     OST_IMPORTER_MESSAGE_THE_IMPORTED_PROJECT_CONTAINS_INVALID_REFERENCES,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
@@ -28,7 +38,7 @@ from ....shared.texts import (
 )
 from ...database.page_area_selection import canonicalize_page_area_settings
 from ...errors import sql_import_writer_returned_no_result
-from ..components.serialization import NOTE_BLOB_COLUMNS
+from ..components.serialization import WINDOWS_1252_BLOB_COLUMNS
 from ..raw_bid_integrity import (
     RawBidIntegrityIssue,
     clear_missing_annotation_takeoff_references,
@@ -37,6 +47,7 @@ from ..raw_bid_integrity import (
     resolve_takeoff_graph,
     validate_raw_bid_integrity,
 )
+from ..reference_validation import is_present_uid
 from ..schema_compatibility import MdbReadError
 from ..schema_contract import (
     BID_SECTIONS,
@@ -89,6 +100,12 @@ _BID_INTERNAL_UID_FIELDS: set[str] = {
     "TypGroupMarkerUID",
     "TypGroupUID",
     "BidPageSelectedUID",
+}
+_HIDDEN_PARENT_TAKEOFF_MESSAGES = {
+    (True, True): OST_IMPORTER_MESSAGE_CONDITION_ON_THE_PAGE_CUTOUT,
+    (True, False): OST_IMPORTER_MESSAGE_CONDITION_ON_A_PAGE_WITHOUT_A_NAME_CUTOUT,
+    (False, True): OST_IMPORTER_MESSAGE_CONDITION_WITHOUT_A_NAME_ON_THE_PAGE_CUTOUT,
+    (False, False): OST_IMPORTER_MESSAGE_CONDITION_WITHOUT_A_NAME_ON_A_PAGE_CUTOUT,
 }
 
 
@@ -153,13 +170,99 @@ class OstDamagedError(OstImportRefusedError):
     status = ImportStatus.DAMAGED
 
 
-def _require_storable_notes(raw_data: RawBidData) -> None:
+def _is_shown(row: dict[str, str]) -> bool:
+    return is_present_uid(row.get("BidUID", ""))
+
+
+def _stored_name(row: dict[str, str]) -> str:
+    return row.get("Name", "").strip()
+
+
+def _hidden_rows(rows: list[dict[str, str]]) -> dict[str, dict[str, str]]:
+    return {row["UID"]: row for row in rows if not _is_shown(row)}
+
+
+def _require_shown_conditions_of_takeoffs(raw_data: RawBidData) -> None:
+    hidden = _hidden_rows(raw_data.bid_tables.get("BidConditions", []))
+    for takeoff in raw_data.page_tables.get("BidTakeoffs", []):
+        condition = hidden.get(takeoff["BidConditionUID"])
+        if condition is None or not _is_shown(takeoff):
+            continue
+        name = _stored_name(condition)
+        raise OstInvalidTakeoffsError(
+            OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_TAKEOFF_OF_THE_CONDITION.format(
+                condition_name=name
+            )
+            if name
+            else OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_NEITHER_A_NAME
+        )
+
+
+def _require_shown_pages_of_takeoffs(raw_data: RawBidData) -> None:
+    hidden = _hidden_rows(raw_data.bid_tables.get("BidPages", []))
+    for takeoff in raw_data.page_tables.get("BidTakeoffs", []):
+        page = hidden.get(takeoff["BidPageUID"])
+        if page is None or not _is_shown(takeoff):
+            continue
+        name = _stored_name(page)
+        raise OstInvalidTakeoffsError(
+            OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_TAKEOFF_ON_THE_PAGE.format(
+                page_name=name
+            )
+            if name
+            else OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_TAKEOFF_ON_A_PAGE_THAT
+        )
+
+
+def _require_shown_parents_of_takeoffs(raw_data: RawBidData) -> None:
+    takeoffs = raw_data.page_tables.get("BidTakeoffs", [])
+    hidden = _hidden_rows(takeoffs)
+    for takeoff in takeoffs:
+        parent = hidden.get(takeoff.get("ParentUID", ""))
+        if parent is None or not _is_shown(takeoff):
+            continue
+        condition_name, page_name = (
+            next(
+                _stored_name(row)
+                for row in raw_data.bid_tables[table]
+                if row["UID"] == parent[column]
+            )
+            for table, column in (
+                ("BidConditions", "BidConditionUID"),
+                ("BidPages", "BidPageUID"),
+            )
+        )
+        raise OstInvalidTakeoffsError(
+            _HIDDEN_PARENT_TAKEOFF_MESSAGES[
+                bool(condition_name), bool(page_name)
+            ].format(condition_name=condition_name, page_name=page_name)
+        )
+
+
+def _require_shown_parents_of_areas(raw_data: RawBidData) -> None:
+    areas = raw_data.bid_tables.get("BidAreas", [])
+    hidden = _hidden_rows(areas)
+    for area in areas:
+        parent = hidden.get(area.get("ParentUID", ""))
+        if parent is None or not _is_shown(area):
+            continue
+        name = _stored_name(parent)
+        raise OstInvalidTakeoffsError(
+            OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_THE_AREA.format(
+                area_name=name
+            )
+            if name
+            else OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_AN_AREA
+        )
+
+
+def _require_storable_texts(raw_data: RawBidData) -> None:
     rows_by_table = {
         "Bids": [raw_data.bid_row],
         **raw_data.bid_tables,
         **raw_data.page_tables,
     }
-    for table, column in NOTE_BLOB_COLUMNS:
+    for table, column in WINDOWS_1252_BLOB_COLUMNS:
         for row in rows_by_table.get(table, []):
             character = first_unstorable_annotation_character(row.get(column))
             if character is not None:
@@ -171,7 +274,11 @@ def _require_storable_notes(raw_data: RawBidData) -> None:
 
 
 def _log_invalid_ost_xml(ost_path: str, error: ET.ParseError) -> None:
-    logger.error("OST file %s is not valid XML: %s", ost_path, error)
+    logger.error("OST file %s is not valid XML: %s", ost_path, type(error).__name__)
+
+
+def _log_failed_import(ost_path: str, error: Exception) -> None:
+    logger.error("Failed to import OST file %s: %s", ost_path, type(error).__name__)
 
 
 class OstImporter:
@@ -192,13 +299,13 @@ class OstImporter:
         except DatabaseCommitError:
             raise
         except OstImportRefusedError as exc:
-            logger.exception("Failed to import OST file %s", ost_file_path)
+            _log_failed_import(ost_file_path, exc)
             return ImportResult(exc.status, str(exc))
         except MdbReadError as exc:
-            logger.exception("Failed to import OST file %s", ost_file_path)
+            _log_failed_import(ost_file_path, exc)
             return ImportResult(ImportStatus.UNEXPECTED, str(exc))
-        except Exception:
-            logger.exception("Failed to import OST file %s", ost_file_path)
+        except Exception as exc:
+            _log_failed_import(ost_file_path, exc)
             return IMPORT_FAILED_UNEXPECTEDLY
         return IMPORT_SUCCEEDED if imported else IMPORT_FAILED_UNEXPECTEDLY
 
@@ -303,7 +410,11 @@ class OstImporter:
             raise OstInvalidTakeoffsError(
                 OST_IMPORTER_MESSAGE_THE_IMPORTED_PROJECT_CONTAINS_INVALID_REFERENCES
             )
-        _require_storable_notes(raw_data)
+        _require_shown_conditions_of_takeoffs(raw_data)
+        _require_shown_pages_of_takeoffs(raw_data)
+        _require_shown_parents_of_takeoffs(raw_data)
+        _require_shown_parents_of_areas(raw_data)
+        _require_storable_texts(raw_data)
         return raw_data
 
     @staticmethod

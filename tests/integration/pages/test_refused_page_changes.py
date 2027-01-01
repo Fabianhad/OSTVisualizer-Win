@@ -176,7 +176,13 @@ class RefusedAccessPageChangeTests(unittest.TestCase):
         )
         self.app.service._execute_database_mutation = (
             lambda database, _resources, operation, **_options: router.execute(
-                SimpleNamespace(database_id=database, operation_id="1"), operation
+                SimpleNamespace(
+                    database_id=database,
+                    operation_id="1",
+                    known_entries=(),
+                    listed_in=None,
+                ),
+                operation,
             )
         )
         for write in (

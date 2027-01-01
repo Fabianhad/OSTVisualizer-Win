@@ -99,6 +99,7 @@ if TYPE_CHECKING:
     from ...domain.entities.layer import BidLayer
     from .insert_annotation_spec_dto import InsertAnnotationSpec
     from .insert_takeoff_spec_dto import InsertTakeoffSpec
+    from .known_entry import KnownEntry
     from .removed_takeoff_rows_dto import RemovedTakeoffRows
 
 _MAX_RESOURCE_TYPE_LENGTH = 64
@@ -534,6 +535,9 @@ class AuthoritativeMutationResult:
     affected_families: tuple[str, ...] = ()
     left_out_resources: tuple[ResourceRef, ...] = ()
     removed_takeoff_rows: RemovedTakeoffRows | None = None
+    percents_left_out: int = 0
+    replaced_annotation_layers: tuple[tuple[str, str], ...] = ()
+    notes_left_out: int = 0
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -960,6 +964,7 @@ class QueuedMutationResult:
     connection_lost: bool = False
     sign_in_required: bool = False
     outlasted_a_close: bool = False
+    bid_damaged: bool = False
 
     def __post_init__(self) -> None:
         try:
@@ -1128,6 +1133,8 @@ class DatabaseMutationRequest:
     retained_lock_tokens: tuple[str, ...] = ()
     required_existing: tuple[ResourceRef, ...] = ()
     lock_created_items: bool = False
+    known_entries: tuple[KnownEntry, ...] = ()
+    listed_in: HierarchyFileEntry | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         try:

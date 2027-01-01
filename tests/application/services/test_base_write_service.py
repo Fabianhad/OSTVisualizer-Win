@@ -69,6 +69,10 @@ class _BoundaryFixture(unittest.TestCase):
             session_registry=self.sessions,
             concurrency_tokens=self.tokens,
             database_capability_service=self.capability,
+            project_data=SimpleNamespace(
+                find_listed_name=lambda *_args, **_kwargs: None,
+                find_listed_file=lambda _path: None,
+            ),
             logger=logging.getLogger("test.mutation_boundary"),
         )
 

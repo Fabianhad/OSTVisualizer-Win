@@ -30,6 +30,7 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.domain.services.file_manager_service import FileManager
 from ost_visualizer.domain.services.project_data_service import (
     CollectedTakeoffsResult,
     ProjectDataService,
@@ -1596,6 +1597,35 @@ class ProjectDataServiceHierarchyQueryTests(unittest.TestCase):
         self.assertIs(self.service.project_exists("p1", "c:/a.mdb"), False)
         self.assertIs(self.service.project_exists("p9", "C:/a.mdb"), False)
 
+    def test_the_listed_name_of_a_project_or_bid_is_that_of_its_own_file(self):
+        names = {
+            file_entry.file_path: (
+                {uid: item.name for uid, item in file_entry.bid_projects.items()},
+                {
+                    bid.uid: bid.name
+                    for bid in (
+                        *file_entry.orphan_bids,
+                        *(b for p in file_entry.bid_projects.values() for b in p.bids),
+                    )
+                },
+            )
+            for file_entry in self.service.get_hierarchy().loaded_files
+        }
+        self.assertGreater(len(names), 1)
+        for path, (projects, bids) in names.items():
+            for uid, name in projects.items():
+                self.assertEqual(
+                    self.service.find_listed_name(path.lower(), uid, is_project=True),
+                    name,
+                )
+            for uid, name in bids.items():
+                self.assertEqual(self.service.find_listed_name(path, uid), name)
+        self.assertIsNone(self.service.find_listed_name("C:/a.mdb", "b9"))
+        self.assertIsNone(self.service.find_listed_name("C:/a.mdb", "p1"))
+        self.assertIsNone(
+            self.service.find_listed_name("C:/none.mdb", "p1", is_project=True)
+        )
+
     def test_project_bid_uids_are_those_of_the_requested_projects_in_that_file_only(
         self,
     ):
@@ -2562,6 +2592,89 @@ class ProjectDataServicePageMetadataTests(unittest.TestCase):
         self.assertEqual(stored.pages_without_folder[0].name, "Old")
         self.assertEqual(stored.folders["f"].pages[0].name, "Two")
         self.assertEqual((self.record2.name, self.record2.scale_factor2), ("Two", 96.0))
+
+
+class ReplacedOpenBidNameTests(unittest.TestCase):
+    """The open bid keeps its old name after the list shows another bid."""
+
+    def setUp(self):
+        self.model = OstAggregate(FileManager(None))
+        self.data = ProjectDataService(self.model)
+        self.list("Old", "{1}")
+        self.model.current_bid_ref = BidRef("a.mdb", "1")
+
+    def list(self, name, guid):
+        def entry(path, *bids):
+            return HierarchyFileEntry(
+                file_path=path,
+                database_name=path,
+                bid_projects={"1": HierarchyProjectInfo(name="Project", bids=[])},
+                orphan_bids=[
+                    HierarchyBidInfo(uid=uid, name=name, guid=guid)
+                    for uid, name, guid in bids
+                ],
+            )
+
+        self.model.set_hierarchy(
+            HierarchyData(
+                loaded_files=[
+                    entry("a.mdb", ("1", name, guid), ("2", "Second", "{2}")),
+                    entry("b.mdb", ("1", "Of b", "{b}")),
+                ]
+            )
+        )
+
+    def test_only_the_open_bid_keeps_its_old_name(self):
+        find = self.data.find_listed_name
+        for name in ("New", "Newer"):
+            with self.subTest(name=name):
+                self.list(name, f"{{{name}}}")
+                self.assertIs(self.data.is_open_bid_replaced(), True)
+                self.assertEqual(find("a.mdb", "1"), "Old")
+                self.assertEqual(find("A.MDB", "1"), "Old")
+                self.assertEqual(find("a.mdb", "2"), "Second")
+                self.assertEqual(find("b.mdb", "1"), "Of b")
+                self.assertEqual(find("a.mdb", "1", is_project=True), "Project")
+        self.data.forget_replaced_bid()
+        self.assertIs(self.data.is_open_bid_replaced(), False)
+        self.assertEqual(find("a.mdb", "1"), "Newer")
+
+    def test_the_same_bid_under_a_new_name_is_known_by_the_new_name(self):
+        self.list("Renamed", "{1}")
+        self.assertIs(self.data.is_open_bid_replaced(), False)
+        self.assertEqual(self.data.find_listed_name("a.mdb", "1"), "Renamed")
+
+    def test_a_replaced_open_bid_has_no_settled_guid(self):
+        find = self.data.find_settled_bid_guid
+        self.assertEqual(find(BidRef("a.mdb", "1")), "{1}")
+        self.assertIsNone(find(BidRef("a.mdb", "9")))
+        self.list("New", "{new}")
+        self.assertIsNone(find(BidRef("a.mdb", "1")))
+        self.assertEqual(find(BidRef("a.mdb", "2")), "{2}")
+        self.assertEqual(find(BidRef("b.mdb", "1")), "{b}")
+        self.data.forget_replaced_bid()
+        self.assertEqual(find(BidRef("a.mdb", "1")), "{new}")
+
+    def test_a_command_keeps_the_file_entry_of_the_click_until_it_ends(self):
+        find = self.data.find_listed_file
+        clicked = find("A.MDB")
+        with self.data.listed_names_held():
+            self.list("New", "{1}")
+            self.assertIs(find("a.mdb"), clicked)
+            self.assertIsNone(find("c.mdb"))
+        self.assertEqual(find("a.mdb").orphan_bids[0].name, "New")
+
+    def test_an_own_copy_has_no_name_of_the_click(self):
+        find = self.data.find_listed_name
+        self.data.hold_own_copy("a.mdb", "2")
+        self.assertEqual(find("a.mdb", "2"), "Second")
+        with self.data.listed_names_held():
+            self.data.hold_own_copy("A.MDB", "2")
+            self.assertIsNone(find("a.mdb", "2"))
+            self.assertEqual(find("a.mdb", "1"), "Old")
+            self.assertEqual(find("b.mdb", "1"), "Of b")
+            self.assertEqual(find("a.mdb", "1", is_project=True), "Project")
+        self.assertEqual(find("a.mdb", "2"), "Second")
 
 
 class ProjectDataServiceFamilyReplacementTests(unittest.TestCase):

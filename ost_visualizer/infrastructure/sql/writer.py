@@ -124,6 +124,7 @@ from ..mdb.components.constants import (
 )
 from ..mdb.mdb_writer import MdbWriter
 from ..mdb.raw_bid_integrity import RAW_BID_RELATIONSHIPS
+from ..mdb.reference_validation import is_present_uid
 from ..mdb.schema_contract import PAGE_SECTIONS
 from .client_permissions import require_sql_client_editability
 from .connection_manager import SqlConnectionLease, SqlConnectionManager
@@ -1767,7 +1768,9 @@ class SqlProjectWriter(MdbWriter):
                     raise RuntimeError(
                         WRITER_MESSAGE_IMPORTED_BID_IDENTITY_WAS_NOT_ALLOCATED
                     )
-                insert_row["BidUID"] = actual_bid_uid
+                insert_row["BidUID"] = (
+                    actual_bid_uid if is_present_uid(row.get("BidUID", "")) else None
+                )
             actual_uid = self._insert_identity_raw(
                 connection, table, insert_row, table_info
             )

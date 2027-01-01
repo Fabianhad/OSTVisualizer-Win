@@ -5,6 +5,7 @@ from enum import Enum
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
 
+from ...application.dtos.name_changed_error import NameChangedError
 from ...application.dtos.write_reload_result import WriteReloadResult
 from ...application.utils.user_text import user_error_message
 from ...domain.entities.identity_refs import UsedItems
@@ -58,11 +59,16 @@ from ..texts import (
     LAYERS_DIALOG_TITLE_RENAME_LAYER,
     MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
 )
+from ..utils.changed_name import tell_changed_name
 from ..utils.condition_tree_style import apply_tree_indentation
 from ..utils.messagebox import confirm_all_or_nothing_delete, show_warning
 from ..utils.persistent_header import PersistentHeaderController
 from ..utils.tree_widget import set_tree_item_row_height
-from ..utils.uncertain_save import is_uncertain_save, save_failure_message
+from ..utils.uncertain_save import (
+    is_uncertain_save,
+    save_failure_message,
+    told_as_not_read_again,
+)
 from ..utils.windows import PersistentDialogWindowState
 
 _LAYER_NAME_COLUMN = 2
@@ -306,7 +312,11 @@ class LayersDialog(QtWidgets.QDialog):
         self._update_button_states()
 
     def _reload_items(
-        self, select_uid: str | None = None, select_name: str = ""
+        self,
+        select_uid: str | None = None,
+        select_name: str = "",
+        *,
+        failure: BaseException | None = None,
     ) -> None:
         selected_uids = {
             item.data(0, self._UID_ROLE) for item in self.tree.selectedItems()
@@ -317,11 +327,12 @@ class LayersDialog(QtWidgets.QDialog):
         horizontal = self.tree.horizontalScrollBar().value()
         layers = self._reload_fn()
         if layers is None:
-            show_warning(
-                self,
-                LAYERS_DIALOG_TITLE_LAYERS,
-                LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
-            )
+            if not told_as_not_read_again(failure):
+                show_warning(
+                    self,
+                    LAYERS_DIALOG_TITLE_LAYERS,
+                    LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
+                )
         else:
             self._layers = self._filter_layers_for_mode(list(layers))
         with QtCore.QSignalBlocker(self.tree):
@@ -510,6 +521,10 @@ class LayersDialog(QtWidgets.QDialog):
         try:
             result = self._update_name_fn(layer.uid, new_name)
             success = bool(result)
+        except NameChangedError as error:
+            tell_changed_name(self, LAYERS_DIALOG_TITLE_RENAME_LAYER, error)
+            self._reload_items(select_uid=layer.uid)
+            return
         except Exception as exc:
             failure = exc
             failure_message = save_failure_message(exc, failure_message)
@@ -726,6 +741,7 @@ class LayersDialog(QtWidgets.QDialog):
             self._show_write_failure(
                 LAYERS_DIALOG_TITLE_LAYER_VISIBILITY, failure_message, failure
             )
+            self._close_default_layers_if_uncertain(failure)
 
     def _set_all_show(self, show: bool) -> None:
         if not self._is_interactive:
@@ -758,6 +774,7 @@ class LayersDialog(QtWidgets.QDialog):
             self._show_write_failure(
                 LAYERS_DIALOG_TITLE_LAYER_VISIBILITY, failure_message, failure
             )
+            self._close_default_layers_if_uncertain(failure)
 
     def _set_layer_show_locally(self, layer_uid: str, show: bool) -> None:
         for row, layer in enumerate(self._layers):
@@ -813,7 +830,8 @@ class LayersDialog(QtWidgets.QDialog):
         except Exception as exc:
             failure = exc
             success = False
-        self._reload_items(select_uid=layer.uid)
+        if not self._closes_after(failure):
+            self._reload_items(select_uid=layer.uid, failure=failure)
         if success:
             return
         if isinstance(result, WriteReloadResult) and result.refresh_failed:
@@ -836,12 +854,24 @@ class LayersDialog(QtWidgets.QDialog):
             save_failure_message(failure, LAYERS_DIALOG_MESSAGE_FAILED_TO_MOVE_LAYER),
             failure,
         )
+        self._close_default_layers_if_uncertain(failure)
+
+    def _closes_after(self, failure: BaseException | None) -> bool:
+        return self._mode == LayersDialogMode.DEFAULT_LAYERS and is_uncertain_save(
+            failure
+        )
+
+    def _close_default_layers_if_uncertain(self, failure: BaseException | None) -> None:
+        if self._closes_after(failure):
+            self.reject()
 
     def _reload_if_uncertain(
         self, failure: BaseException | None, select_uid: str | None = None
     ) -> None:
-        if self._mode != LayersDialogMode.DEFAULT_LAYERS and is_uncertain_save(failure):
-            self._reload_items(select_uid=select_uid)
+        if self._closes_after(failure):
+            self.reject()
+        elif is_uncertain_save(failure):
+            self._reload_items(select_uid=select_uid, failure=failure)
 
     def _show_write_failure(
         self, title: str, message: str, failure: BaseException | None

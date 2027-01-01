@@ -8,7 +8,9 @@ IMPERIAL_FEET_INCHES = re.compile(
     r"^-?\s*\d+\s*[\'" + _PRIME + r"]\s*(?:-?\s*)?\s*\d+(?:\s+\d+/\d+)?\s*\"",
     re.IGNORECASE,
 )
-IMPERIAL_FEET_ONLY = re.compile(r"^-?\s*\d+\s*[\'" + _PRIME + r"]\b", re.IGNORECASE)
+IMPERIAL_FEET_ONLY = re.compile(
+    r"^(?P<feet>-?\s*\d+)\s*[\'" + _PRIME + r"](?:\b|\s*$)", re.IGNORECASE
+)
 IMPERIAL_INCHES_ONLY = re.compile(
     r"^-?\s*(?:\d+(?:\s+\d+/\d+)?|\d+/\d+)\s*\"", re.IGNORECASE
 )
@@ -30,7 +32,6 @@ ELEVATION_TEXT_PATTERNS = (
     METRIC_METERS_ONLY,
     METRIC_CM_ONLY,
 )
-_FEET_ONLY_AT_END = re.compile(r"^-?\s*\d+\s*[\'" + _PRIME + r"]\s*$")
 _INCH_MARK_VARIANTS = str.maketrans({"″": '"', "”": '"'})
 
 
@@ -41,10 +42,6 @@ def normalize_inch_marks(text: str) -> str:
 def is_elevation_text(text: str) -> bool:
     text = normalize_inch_marks(text)
     return any(pattern.match(text) for pattern in ELEVATION_TEXT_PATTERNS)
-
-
-def is_strippable_elevation_text(text: str) -> bool:
-    return is_elevation_text(text) or bool(_FEET_ONLY_AT_END.match(text))
 
 
 def cm_to_inches(cm: float) -> float:
@@ -104,7 +101,9 @@ def _parse_imperial_elevation(elevation_text: str) -> float:
         inches_val = _parse_fractional_inches_text(inches_str)
         total = feet_val * 12 + inches_val
         return -total if negative else total
-    m = re.search(r"(?P<feet>-?\s*\d+)\s*[\'" + _PRIME + r"]\b", text)
+    m = IMPERIAL_FEET_ONLY.match(text) or re.search(
+        r"(?P<feet>-?\s*\d+)\s*[\'" + _PRIME + r"]\b", text
+    )
     if m:
         feet_str = _without_whitespace(m.group("feet"))
         feet_val = int(feet_str)

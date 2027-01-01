@@ -50,6 +50,7 @@ from ..utils.messagebox import (
 from ..utils.persistent_header import PersistentHeaderController
 from ..utils.qt_lifecycle import delete_later_if_valid
 from ..utils.tree_widget import set_tree_item_row_height
+from ..utils.uncertain_save import is_uncertain_save
 from ..utils.windows import PersistentDialogWindowState
 from .employee_detail_dialog import EmployeeDetailDialog
 
@@ -104,6 +105,7 @@ class EmployeesDialog(QtWidgets.QDialog):
         self._menu_mode = menu_mode
         self._workspace_state_model = workspace_state_model
         self._save_done: bool = False
+        self._save_is_uncertain = False
         self._employees: list[EmployeeRecord] = []
         self._new_counter: int = 0
         self._selected_uid: str | None = selected_uid or None
@@ -167,6 +169,10 @@ class EmployeesDialog(QtWidgets.QDialog):
             return
         if "pay_classes" in families and self._reload_pay_classes_fn is not None:
             self.refresh_pay_classes(self._reload_pay_classes_fn())
+
+    def _read_pay_classes(self) -> list[PayClass] | None:
+        reloaded = self._reload_employees_fn()
+        return None if reloaded is None else reloaded[1]
 
     def refresh_employees(self, employees, pay_classes=None) -> None:
         if pay_classes is not None:
@@ -453,6 +459,8 @@ class EmployeesDialog(QtWidgets.QDialog):
             pay_classes_save_async_fn=self._pay_classes_save_async_fn,
             workspace_state_model=self._workspace_state_model,
         )
+        if self._reload_employees_fn is not None:
+            form.set_pay_class_reader(self._read_pay_classes)
         self._active_detail_dialog = form
         try:
             result = form.exec()
@@ -601,6 +609,12 @@ class EmployeesDialog(QtWidgets.QDialog):
         show_warning(
             self, EMPLOYEES_DIALOG_TITLE_EMPLOYEES, save_failure_message(error), error
         )
+        if is_uncertain_save(error):
+            self._save_is_uncertain = True
+            self.reject()
+
+    def exec(self) -> int:
+        return self.result() if self._save_is_uncertain else super().exec()
 
     def _save_pending(self) -> bool:
         if self._save_async_fn is not None:

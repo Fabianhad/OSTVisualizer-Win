@@ -117,6 +117,26 @@ class OverlayCoordinateContractTests(unittest.TestCase):
                 self.assertEqual(page.overlay_frame(), stored)
                 self.assertEqual(page, replace(stored, **changes))
 
+    def test_the_overlay_frame_takes_a_missing_size_from_a_pdf_drawing(self):
+        drawing = (3024.0, 2160.0)
+        no_size = {"width_pts": 0.0, "height_pts": 0.0}
+        for changes, size in (
+            ({"image_path": "a.pdf", **no_size}, drawing),
+            ({"image_path": "a.PDF", "width_pts": 0.0, "height_pts": 9.0}, drawing),
+            ({"image_path": "a.pdf", "width_pts": 9.0, "height_pts": 0.0}, drawing),
+            ({"image_path": "a.pdf", "width_pts": 9.0, "height_pts": 8.0}, (9.0, 8.0)),
+            ({"image_path": "a.tif", **no_size}, (0.0, 0.0)),
+            ({"image_path": None, **no_size}, (0.0, 0.0)),
+        ):
+            with self.subTest(changes=changes):
+                page = replace(_page(CALIBRATED_96_RECT), **changes)
+                frame = page.overlay_frame(drawing)
+                self.assertEqual((frame.width_pts, frame.height_pts), size)
+                self.assertEqual(
+                    (page.width_pts, page.height_pts),
+                    (changes["width_pts"], changes["height_pts"]),
+                )
+
     def test_nonuniform_scale_and_negative_offsets_are_preserved(self):
         page = _page((-64.0, -32.0, 1344.0, 1280.0))
         self.assertEqual(

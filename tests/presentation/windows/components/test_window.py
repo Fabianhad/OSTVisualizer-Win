@@ -8252,7 +8252,7 @@ class DetachedWindowHotlinkHistoryDependencyTests(
     def _assert_redo_refused(self, window, undo):
         self.assertIs(undo.can_redo(), True)
         self._assert_told_in_the_window_only(window, undo.redo)
-        self.assertEqual((undo.can_undo(), undo.can_redo()), (False, True))
+        self.assertEqual((undo.can_undo(), undo.can_redo()), (False, False))
 
     def test_local_hotlink_placement_history_is_told_when_its_named_view_is_gone(self):
         write_service = FakeAnnotationWriteService()
@@ -10570,6 +10570,36 @@ class DetachedWindowLocalAndQueueBranchTests(_DetachedPageViewManagerLifecycleFi
         view_window = _recording_window(self, config=_VIEW_WINDOW_CONFIG)
         view_window._reset_annotation_clipboard()
         self.assertIsNone(view_window._annotation_clipboard_svc)
+
+    def test_an_undone_shared_delete_tells_the_layer_that_replaced_a_missing_one(self):
+        window, _plan_view, queued, undo = self._sql(annotation_type="line")
+        window._on_elements_deleted(["a1"])
+        queued.delete_calls[0][0][4](_committed())
+        window.event_bus.events.clear()
+        undo.async_pushes[0][0](lambda _result: None)
+        args, _kwargs = queued.paste_calls[0]
+        source = args[1].annotation_source_uids[0]
+        window._test_project_data.annotations.append(
+            BidAnnotation(uid="a2", annotation_type="line", page_uid="p1")
+        )
+        args[2](
+            _committed(
+                authoritative=AuthoritativeMutationResult(
+                    created_resource_ids=("a2",),
+                    created_uid_maps=(("annotations", ((source, "a2"),)),),
+                    replaced_annotation_layers=((source, "layer-9"),),
+                )
+            )
+        )
+        self.assertEqual(
+            [p for e, p in window.event_bus.events if e == AppEvents.STATUS_NOTICE],
+            [
+                {
+                    "message": '1 annotation was put on the layer "Annotation" '
+                    "because its own layer no longer exists."
+                }
+            ],
+        )
 
 
 class _GuardDialog:
@@ -14957,6 +14987,65 @@ class DetachedWindowUncertainSaveTests(_DetachedPageViewManagerLifecycleFixture)
                 )
             ],
         )
+
+    def test_every_placement_with_a_failed_commit_is_told_once_and_reloads(self):
+        for name, place in _PLACEMENT_HANDLERS.items():
+            with self.subTest(name):
+                window, undo, project_write = self._session()
+                window._named_views = [("nv1", "p1", "Page 1", "Existing")]
+                self._fail_every_commit(window)
+                with patch(
+                    "ost_visualizer.presentation.windows.components.window."
+                    "SelectNamedViewDialog",
+                    _GuardDialog,
+                ):
+                    self._assert_told(
+                        window,
+                        undo,
+                        project_write,
+                        lambda w=window, p=place: p(w),
+                        self.MESSAGE,
+                    )
+
+    def test_a_move_style_or_delete_goes_back_only_when_the_reload_fails(self):
+        moves = [("a1", "rect", [1.0, 1.0, 2.0, 2.0], [7.0, 1.0, 2.0, 2.0])]
+        styles = [("a1", "rect", {"Width": 1.0}, {"Width": 7.0})]
+        cases = (
+            (
+                "move",
+                lambda window: window._on_positions_flushed([], moves),
+                lambda view: view.restored_positions,
+                [([], moves)],
+                [],
+            ),
+            (
+                "style",
+                lambda window: window._on_annotation_styles_flushed(styles),
+                lambda view: view.restored_annotation_styles,
+                styles,
+                [],
+            ),
+            (
+                "delete",
+                lambda window: window._on_elements_deleted(["a1"]),
+                lambda view: view.selected_uids,
+                {"a1"},
+                set(),
+            ),
+        )
+        for name, edit, shown, restored, untouched in cases:
+            for reloaded in (True, False):
+                with self.subTest(name, reloaded=reloaded):
+                    window, _undo, project_write = self._session()
+                    window.plan_view.selected_uids = set()
+                    window.plan_view.restored_annotation_styles = []
+                    self._fail_every_commit(window)
+                    project_write.reload_and_notify = lambda _path, r=reloaded: r
+                    window._show_unsaved_change = lambda _message: None
+                    edit(window)
+                    self.assertEqual(
+                        shown(window.plan_view), untouched if reloaded else restored
+                    )
 
 
 class DetachedWindowUnstorableTextTests(_DetachedPageViewManagerLifecycleFixture):

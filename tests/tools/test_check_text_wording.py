@@ -85,6 +85,42 @@ _DOMAIN_NOUNS = (
     "Takeoff",
     "Takeoffs",
 )
+_SMALL_WORDS = (
+    "a",
+    "an",
+    "and",
+    "as",
+    "at",
+    "but",
+    "by",
+    "for",
+    "from",
+    "in",
+    "into",
+    "nor",
+    "of",
+    "on",
+    "or",
+    "per",
+    "the",
+    "to",
+    "via",
+    "vs",
+    "while",
+    "with",
+)
+_UNITS = ("cm", "ft", "in", "m", "mm", "pt", "px")
+_PROPER_WORDS = (
+    "Access",
+    "Codex",
+    "Microsoft",
+    "No",
+    "OK",
+    "Server",
+    "Visualizer",
+    "Windows",
+    "Yes",
+)
 
 
 class RepositoryWordingTests(unittest.TestCase):
@@ -115,6 +151,15 @@ class RepositoryWordingTests(unittest.TestCase):
                     "SINGLE_LABEL": ("Name",),
                 },
             )
+
+    def test_only_a_plain_assignment_is_loaded_as_a_text(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "texts.py"
+            path.write_text(
+                'import re\nA = B = "Wall"\nC: str = "Roof"\nA.b = "Slab"\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(wording.load_texts(path), {"A": ("Wall",)})
 
     def test_every_capitalization_exemption_names_an_existing_text_and_a_reason(self):
         texts = wording.load_texts()
@@ -151,6 +196,14 @@ class SharedTextsWordingTests(unittest.TestCase):
                     ),
                 ],
             )
+
+    def test_a_missing_shared_module_has_no_problem(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(wording.check_shared(Path(folder) / "texts.py"), [])
+
+    def test_four_words_make_a_sentence(self):
+        self.assertTrue(wording.reads_as_sentence("The page is missing"))
+        self.assertFalse(wording.reads_as_sentence("Page is missing"))
 
     def test_a_sentence_kept_as_a_label_needs_its_final_period(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -251,6 +304,9 @@ class ReloadTermTests(unittest.TestCase):
             "A remote SQL change requires a controlled database refresh.",
             "The navigation database was unloaded, reopened, or refreshed again.",
             "The bid could not be refreshed.",
+            "Refreshing the database",
+            "The app refreshes the database.",
+            "Refresh Database",
         ):
             with self.subTest(text=text):
                 self.assertIn(self.PROBLEM, wording.mechanical_problems(text))
@@ -294,6 +350,7 @@ class ReloadTermTests(unittest.TestCase):
                 "be refreshed."
             ),
             "The areas were saved, but could not be refreshed. Reopen the bid.",
+            "Refresh Bid List",
         ):
             with self.subTest(text=text):
                 self.assertNotIn(self.PROBLEM, wording.mechanical_problems(text))
@@ -317,6 +374,30 @@ class ProgressStepTests(unittest.TestCase):
             wording.progress_step_names([source]),
             {f"STEP_{letter}" for letter in "ABCDEFGH"},
         )
+
+    def test_only_the_argument_at_its_place_is_a_progress_step(self):
+        source = textwrap.dedent(
+            """
+            progress(STEP_A, 3)
+            progress_callback(STEP_D, 4)
+            report(1, 2, STEP_B, 4)
+            reporter.report(STEP_C, 2)
+            reporter.report()
+            reporter.close(OTHER)
+            other.report(OTHER)
+            progress()
+            """
+        )
+        self.assertEqual(
+            wording.progress_step_names([source]),
+            {"STEP_A", "STEP_B", "STEP_C", "STEP_D"},
+        )
+
+    def test_a_progress_step_is_judged_by_its_first_own_letter(self):
+        for text, caught in (("{page_name} pages", False), (" {count}copying", True)):
+            with self.subTest(text=text):
+                found = wording.progress_step_problems({"STEP": (text,)}, {"STEP"})
+                self.assertEqual(bool(found), caught)
 
     def test_a_progress_step_that_starts_lowercase_is_caught(self):
         texts = {
@@ -507,6 +588,22 @@ class MechanicalRuleTests(unittest.TestCase):
                 "Reason:the database is read-only.",
                 "no space after punctuation",
             ),
+            "period without a space after an input example": (
+                "Use host,port for the server.Then connect.",
+                "no space after punctuation",
+            ),
+            "comma without a space in a longer input example": (
+                "Type myhost,ports here.",
+                "no space after punctuation",
+            ),
+            "placeholder named text": (
+                "{text} done",
+                "placeholder {text} has no meaningful name",
+            ),
+            "placeholder named arg": (
+                "{arg} done",
+                "placeholder {arg} has no meaningful name",
+            ),
         }
         for label, (text, problem) in cases.items():
             with self.subTest(label):
@@ -540,6 +637,10 @@ class MechanicalRuleTests(unittest.TestCase):
             "Values such as 1,000 or 2,5 are read as numbers.",
             "{hour}:{minute:02d} PM",
             "{bid_count},{page_count}",
+            "layer{layer_count}.Next",
+            "host,port here",
+            "Type host,port.",
+            "Ask xhot link hot linkx now",
         ):
             with self.subTest(text):
                 self.assertEqual(wording.mechanical_problems(text), [])
@@ -656,6 +757,7 @@ class CapitalizationRuleTests(unittest.TestCase):
             ["label ending with a colon is not sentence case"],
         )
         self.assertEqual(wording.label_problems("Emp. No.:"), [])
+        self.assertEqual(wording.label_problems("Wall Area\nFloor Area:"), [])
 
     def test_number_abbreviations_keep_their_period(self):
         self.assertEqual(
@@ -663,6 +765,19 @@ class CapitalizationRuleTests(unittest.TestCase):
         )
         for text in ("Sheet No.", "Job No.:", "No, Later", "No."):
             self.assertEqual(wording.label_problems(text), [], text)
+
+    def test_punctuation_names_and_tags_decide_which_word_starts_a_phrase(self):
+        for rule, text, expected in (
+            (wording.is_sentence_case, "Result: Wall area", True),
+            (wording.is_sentence_case, "Result; Wall area", False),
+            (wording.is_sentence_case, "Named View area", True),
+            (wording.is_sentence_case, "Open Level2 floor", False),
+            (wording.is_title_case, "Wall<b>area</b>", False),
+            (wording.is_title_case, "Wall Area\nsecond line", True),
+            (wording.is_title_case, "Export .csv File", True),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(rule(text), expected)
 
     def test_three_capitalized_words_are_shouting_except_in_status_texts(self):
         self.assertEqual(
@@ -773,6 +888,61 @@ class UsageKindTests(unittest.TestCase):
         self.assertEqual(kinds["PAGE_TITLE"], {"title"})
         self.assertEqual(kinds["HEADER_A"], {"header"})
         self.assertNotIn("INSIDE_TEXTS", kinds)
+
+    def test_a_menu_table_gives_its_texts_a_kind(self):
+        kinds = self.scan(
+            """
+            FILE = [("cmd", OPEN), ("cascade", RECENT, 1), ("other", KEEP), ("cmd",)]
+            MENUS = {FILE_MENU: [("cmd", "x")], "plain": [("cmd", "y")]}
+            OTHER = {NO_MENU: [1], NONE_EITHER: 2}
+            """
+        )
+        self.assertEqual(
+            kinds, {"OPEN": {"action"}, "RECENT": {"menu"}, "FILE_MENU": {"menu"}}
+        )
+
+    def test_a_text_is_followed_to_the_place_that_shows_it(self):
+        cases = {
+            "joined to a value": ("QPushButton(NAME + tail)", {"button"}),
+            "names that use each other": (
+                """
+                def build():
+                    one = two or NAME
+                    two = one
+                    QPushButton(one)
+                """,
+                {"button"},
+            ),
+            "another method than format": ("QPushButton(NAME.lower())", set()),
+            "conditions to delete": (
+                "confirm_delete_conditions(parent, NAME)",
+                {"item"},
+            ),
+            "parameter that is cleaned first": (
+                """
+                def show(text):
+                    text = clean(text)
+                    box.setToolTip(text)
+                show(NAME)
+                """,
+                {"tooltip"},
+            ),
+            "chain of helpers": (
+                """
+                def third(text):
+                    second(text)
+                def second(text):
+                    first(text)
+                def first(text):
+                    box.setToolTip(text)
+                third(NAME)
+                """,
+                {"tooltip"},
+            ),
+        }
+        for label, (source, expected) in cases.items():
+            with self.subTest(label):
+                self.assertEqual(self.scan(source).get("NAME", set()), expected)
 
     def test_a_constant_shown_as_two_kinds_is_not_checked_for_capitalization(self):
         mixed = "Zoom in on the Drawing area"
@@ -974,10 +1144,45 @@ class CheckPartsTests(unittest.TestCase):
                     )
                 )
 
+    def test_a_text_outside_the_rules_of_its_kind_has_no_problem(self):
+        exempt = "OPTIONS_LABEL_HTML_ELEVATION_CALLOUT_COLOR"
+        for name, text, kinds in (
+            (exempt, "The color of a Bid", {"label", "option"}),
+            ("PLAIN", "{bid_name} of Bid here", None),
+            ("PLAIN", "Choose a Wall No", {"button"}),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.problems(name, text, kinds=kinds), [])
+
     def test_a_running_text_starts_at_four_words(self):
         problem = "capitalized 'Page' in running text"
         self.assertIn(problem, self.problems("PLAIN", "Open the Page now"))
         self.assertNotIn(problem, self.problems("PLAIN", "Open the Page"))
+
+    def test_each_verb_makes_a_sentence(self):
+        for verb in (
+            "is",
+            "are",
+            "was",
+            "were",
+            "could",
+            "cannot",
+            "can",
+            "has",
+            "have",
+            "had",
+            "must",
+            "will",
+            "would",
+            "does",
+            "did",
+            "should",
+            "may",
+            "might",
+            "failed",
+        ):
+            with self.subTest(verb=verb):
+                self.assertTrue(wording.reads_as_sentence(f"The page {verb} here"))
 
     def test_every_form_of_a_log_text_is_checked(self):
         first = self.problems("A_LOG_X", "The path  is wrong")
@@ -1026,10 +1231,16 @@ class CheckPartsTests(unittest.TestCase):
     def test_the_progress_scan_reads_the_files(self):
         with tempfile.TemporaryDirectory() as folder:
             repo = Path(folder)
-            write_files(repo, {"ost_visualizer/application/a.py": "progress(STEP)\n"})
-            with patch.object(
-                wording, "load_texts", return_value={"STEP": ("loading",)}
-            ):
+            write_files(
+                repo,
+                {
+                    "ost_visualizer/application/a.py": "progress(STEP)\n",
+                    "ost_visualizer/shared/texts.py": "progress(OTHER)\n",
+                    "outside.py": "progress(OTHER)\n",
+                },
+            )
+            texts = {"STEP": ("loading",), "OTHER": ("saving",)}
+            with patch.object(wording, "load_texts", return_value=texts):
                 found = wording.repository_progress_step_problems(repo)
         self.assertEqual(
             [(name, text) for name, text, _why in found], [("STEP", "loading")]
@@ -1043,6 +1254,12 @@ class CheckPartsTests(unittest.TestCase):
         for noun in _DOMAIN_NOUNS:
             with self.subTest(noun=noun):
                 self.assertTrue(wording.domain_noun_problems(f"The {noun} is here."))
+        for word in _SMALL_WORDS + _UNITS:
+            with self.subTest(word=word):
+                self.assertTrue(wording.is_title_case(f"Wall {word} Area"))
+        for word in _PROPER_WORDS:
+            with self.subTest(word=word):
+                self.assertTrue(wording.is_sentence_case(f"Open {word} now"))
         self.assertEqual(wording.INPUT_SYNTAX_TOKENS, {"host,port"})
         self.assertEqual(wording.SINK_KIND, _SINK_KINDS)
         self.assertEqual(wording.name_kinds("A_STATUS_B"), {"status"})

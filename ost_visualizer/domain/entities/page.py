@@ -7,6 +7,7 @@ from ...shared.texts import (
     PAGE_LABEL_ITEMS_WITHOUT_PAGE,
     PAGE_LABEL_PAGE,
 )
+from .file_extensions import is_pdf_suffix
 from .overlay import OST_PAGE_COORDINATE_DPI, overlay_units_per_sheet_inch
 from .page_info import BidPageInfo
 from .takeoff import Takeoff
@@ -238,8 +239,17 @@ class Page:
             return (0.0, 0.0, 0.0, 0.0)
         return (*origin, *size)
 
-    def overlay_frame(self) -> "Page":
-        return replace(self, rotation=0, flip_x=False, flip_y=False)
+    @property
+    def takes_size_from_drawing(self) -> bool:
+        return (
+            is_pdf_suffix(self.image_path) and min(self.width_pts, self.height_pts) <= 0
+        )
+
+    def overlay_frame(self, drawing_size: tuple[float, float] = (0.0, 0.0)) -> "Page":
+        frame = replace(self, rotation=0, flip_x=False, flip_y=False)
+        if self.takes_size_from_drawing:
+            frame.width_pts, frame.height_pts = drawing_size
+        return frame
 
     def overlay_rect_page_points(self) -> tuple[float, float, float, float]:
         return self.overlay_rect_canvas(

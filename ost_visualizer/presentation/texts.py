@@ -652,6 +652,9 @@ LAYERS_DIALOG_HEADER_LAYER = "Layer"
 LAYERS_DIALOG_TITLE_DELETE_LAYER = "Delete Layer"
 LAYERS_DIALOG_TITLE_DUPLICATE_LAYER = "Duplicate Layer"
 LAYERS_DIALOG_MESSAGE_LAYER_ALREADY_EXISTS = "Layer {name} already exists."
+CHANGED_NAME_MESSAGE_WAS_NOT_SAVED_BECAUSE_IS_NOW_NAMED = (
+    '"{new}" was not saved because "{shown}" is now named "{stored}".'
+)
 LAYERS_DIALOG_TITLE_RENAME_LAYER = "Rename Layer"
 LAYERS_DIALOG_TITLE_NEW_LAYER = "New Layer"
 LAYERS_DIALOG_MESSAGE_FAILED_TO_CREATE_LAYER = "Failed to create layer."
@@ -877,11 +880,11 @@ UPDATE_DIALOG_LABEL_VIEW_FULL_RELEASE_NOTES = (
 # Handlers, module handlers.condition_action_handler
 CONDITION_ACTION_HANDLER_TITLE_REFRESH_ERROR = "Refresh Error"
 CONDITION_ACTION_HANDLER_MESSAGE_THE_LAYER_WAS_CREATED_BUT_THE = (
-    "The layer was created and is shown in the list, but the rest of the list could "
+    "The layer was created and added to the list, but the rest of the list could "
     "not be refreshed."
 )
 CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_TYPE_WAS_CREATED_BUT_THE = (
-    "The condition type was created and is shown in the list, but the rest of the "
+    "The condition type was created and added to the list, but the rest of the "
     "list could not be refreshed."
 )
 CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED = (
@@ -1043,6 +1046,17 @@ EXPORT_HANDLER_MESSAGE_CANNOT_SAVE_OVER_A_SELECTED_BASE = (
 EXPORT_HANDLER_TITLE_EXPORT_COMPLETE = "Export Complete"
 EXPORT_HANDLER_TITLE_NO_DATA = "No Data"
 EXPORT_HANDLER_TITLE_OVERLAY_LEFT_OUT = "Overlay Left Out"
+EXPORT_HANDLER_TITLE_DRAWING_LEFT_OUT = "Drawing Left Out"
+EXPORT_HANDLER_MESSAGE_THE_DRAWING_OF_PAGE_IS_NOT_IN_THE_HTML_FILE = (
+    "The drawing of page {page_name} is not in the HTML file, so the page shows its "
+    "takeoffs on a blank sheet. Only PDF drawings that can be opened are put in the "
+    "file."
+)
+EXPORT_HANDLER_MESSAGE_THE_DRAWINGS_OF_PAGES_ARE_NOT_IN_THE_HTML_FILE = (
+    "The drawings of these pages are not in the HTML file, so the pages show their "
+    "takeoffs on a blank sheet: {page_names}. Only PDF drawings that can be opened "
+    "are put in the file."
+)
 EXPORT_HANDLER_TITLE_NO_BID_SELECTED = "No Bid Selected"
 EXPORT_HANDLER_MESSAGE_PLEASE_LOAD_A_DATABASE_AND_SELECT = (
     "Please load a database and select a bid before exporting."
@@ -1193,6 +1207,29 @@ PLAN_VIEW_ACTION_HANDLER_MESSAGE_TAKEOFFS_WERE_NOT_PLACED = (
 PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_HOTLINK_WAS_NOT_PLACED = (
     "The hotlink was not placed because the page was reloaded."
 )
+ANNOTATION_WRITE_COORDINATOR_MESSAGE_ONE_ANNOTATION_WAS_PUT_ON_THE_LAYER = (
+    '1 annotation was put on the layer "{layer_name}" because its own layer no longer '
+    "exists."
+)
+ANNOTATION_WRITE_COORDINATOR_MESSAGE_ANNOTATIONS_WERE_PUT_ON_THE_LAYER = (
+    '{annotation_count} annotations were put on the layer "{layer_name}" because '
+    "their own layers no longer exist."
+)
+ANNOTATION_WRITE_COORDINATOR_MESSAGE_ONE_ANNOTATION_WAS_RESTORED_WITHOUT_A_LAYER = (
+    "1 annotation was restored without a layer because its own layer no longer exists."
+)
+ANNOTATION_WRITE_COORDINATOR_MESSAGE_ANNOTATIONS_WERE_RESTORED_WITHOUT_A_LAYER = (
+    "{annotation_count} annotations were restored without a layer because their own "
+    "layers no longer exist."
+)
+ANNOTATION_WRITE_COORDINATOR_MESSAGE_ONE_PERCENT_ENTRY_WAS_NOT_RESTORED = (
+    "1 percent complete entry was not restored because its labor activity, or other "
+    "data it belongs to, was deleted."
+)
+ANNOTATION_WRITE_COORDINATOR_MESSAGE_PERCENT_ENTRIES_WERE_NOT_RESTORED = (
+    "{entry_count} percent complete entries were not restored because their labor "
+    "activity, or other data they belong to, was deleted."
+)
 PLAN_VIEW_ACTION_HANDLER_TITLE_DATABASE_WRITE = "Database Write"
 PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATIONS_COULD_NOT_BE_SAVED = (
     "The annotations could not be saved. Reload the bid and verify its page and layer "
@@ -1232,6 +1269,14 @@ PROJECT_WRITE_HANDLER_TITLE_REFRESH_ERROR = "Refresh Error"
 PROJECT_WRITE_HANDLER_MESSAGE_THE_BID_WAS_DUPLICATED_BUT_THE = (
     "The bid was duplicated, but the project tree could not be refreshed. Reopen "
     "the database to see the duplicated bid."
+)
+PROJECT_WRITE_HANDLER_MESSAGE_ONE_NOTE_WAS_LEFT_OUT_OF_THE_COPY = (
+    "1 note was left out of the copy because it is on a page that belongs to no "
+    "bid. The original bid keeps it."
+)
+PROJECT_WRITE_HANDLER_MESSAGE_NOTES_WERE_LEFT_OUT_OF_THE_COPY = (
+    "{note_count} notes were left out of the copy because they are on pages that "
+    "belong to no bid. The original bid keeps them."
 )
 PROJECT_WRITE_HANDLER_TITLE_MOVE_ERROR = "Move Error"
 PROJECT_WRITE_HANDLER_MESSAGE_FAILED_TO_MOVE_BIDS = (
@@ -1619,7 +1664,7 @@ UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ = (
     "The condition types could not be read."
 )
 UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPE_WAS_CREATED_BUT_THE = (
-    "The condition type was created and is shown in the list, but the rest of the "
+    "The condition type was created and added to the list, but the rest of the "
     "list could not be refreshed."
 )
 UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED = (
@@ -1627,7 +1672,7 @@ UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED = (
     "be refreshed. Reopen the database to see the latest condition types."
 )
 UI_EVENT_COORDINATOR_MESSAGE_THE_DEFAULT_LAYER_WAS_CREATED_BUT = (
-    "The default layer was created and is shown in the list, but the rest of the "
+    "The default layer was created and added to the list, but the rest of the "
     "list could not be refreshed."
 )
 UI_EVENT_COORDINATOR_TITLE_DELETE_PAGE = "Delete Page"
@@ -1714,7 +1759,7 @@ UI_EVENT_COORDINATOR_TITLE_CONDITION_TYPES = "Condition Types"
 UI_EVENT_COORDINATOR_TITLE_OPEN_SQL_BID = "Open SQL Bid"
 UI_EVENT_COORDINATOR_TITLE_RENAME_PAGE = "Rename Page"
 UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_CREATED_BUT_THE = (
-    "The layer was created and is shown in the list, but the rest of the list could "
+    "The layer was created and added to the list, but the rest of the list could "
     "not be refreshed."
 )
 UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_RENAMED_BUT_THE = (
@@ -1858,6 +1903,16 @@ WAITING_CHANGES_CLOSE_GUARD_MESSAGE_SETTINGS_OF_NAME_COULD_NOT = (
     "\n\nCancel keeps it open. Unload Anyway unloads it now and the settings are not "
     "saved."
 )
+WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_CHANGE_OF_NAME_IS_WAITING = (
+    "1 change of {name} is waiting to be saved because the database must be "
+    "reloaded first.\n\nReload keeps it open, reloads the database and then saves "
+    "the change. Unload Anyway unloads it now and the change is not saved."
+)
+WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_OF_NAME_ARE_WAITING = (
+    "{count} changes of {name} are waiting to be saved because the database must be "
+    "reloaded first.\n\nReload keeps it open, reloads the database and then saves "
+    "the changes. Unload Anyway unloads it now and the changes are not saved."
+)
 WAITING_CHANGES_CLOSE_GUARD_BUTTON_WAIT = "Wait"
 WAITING_CHANGES_CLOSE_GUARD_BUTTON_RELOAD = "Reload"
 WAITING_CHANGES_CLOSE_GUARD_BUTTON_CANCEL = "Cancel"
@@ -1871,6 +1926,9 @@ WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSE_CANCELLED_CHANGES_WAIT_FOR_THE_CONNECTION 
 )
 WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_THE_DATABASE_WAS_NOT = (
     "Closing with %d changes not saved: the database was not reloaded"
+)
+WAITING_CHANGES_CLOSE_GUARD_LOG_UNLOADING_WITH_CHANGES_NOT_SAVED = (
+    "Unloading with %d changes not saved: the database was not reloaded"
 )
 WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSE_CANCELLED_CHANGES_WAIT_FOR_A_RELOAD = (
     "Close cancelled: %d changes wait for a reload of the database"
@@ -1987,6 +2045,9 @@ LOCK_REFUSAL_MESSAGE_THE_NEWEST_CHANGES_HAD_NOT_ARRIVED = (
 # Utils, module utils.annotation_text_refusal
 ANNOTATION_TEXT_REFUSAL_TITLE_ANNOTATION_TEXT = "Annotation Text"
 ANNOTATION_TEXT_REFUSAL_TITLE_NOTES = "Notes"
+ANNOTATION_TEXT_REFUSAL_MESSAGE_ANNOTATION_TEXT_CANNOT_BE_EMPTY = (
+    "Annotation text cannot be empty."
+)
 ANNOTATION_TEXT_REFUSAL_MESSAGE_THE_NOTES_WERE_NOT_SAVED = (
     "The notes were not saved because this database cannot store the character "
     '"{character}" ({code_point}). Remove or replace that character, then try again.'
@@ -2334,7 +2395,7 @@ UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE_BECAUSE = (
 )
 UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE_BECAUSE = (
     "The change could not be redone because the page or item it belongs to no "
-    "longer exists. It is still in the redo history."
+    "longer exists. It was removed from the redo history."
 )
 UNDO_REDO_SERVICE_MESSAGE_THE_LOCAL_HISTORY_MUTATION_FAILED_BEFORE = (
     "The local history mutation failed before completion."
@@ -2804,6 +2865,10 @@ EMPLOYEE_DETAIL_DIALOG_MESSAGE_EMPLOYEE_NUMBER_IS_REQUIRED = (
 EMPLOYEE_DETAIL_DIALOG_MESSAGE_EMPLOYEE_NUMBER_IS_ALREADY_IN_USE = (
     "Employee Number is already in use by another employee."
 )
+EMPLOYEE_DETAIL_DIALOG_MESSAGE_THE_CHOSEN_CLASS_NO_LONGER_EXISTS = (
+    "The chosen payroll class no longer exists. Check the payroll class before you "
+    "click OK."
+)
 # Dialogs, module dialogs.open_files_dialog
 OPEN_FILES_DIALOG_ITEM_ACCESS = "Access"
 OPEN_FILES_DIALOG_ITEM_KB = "{size_kb:,} KB"
@@ -2953,6 +3018,10 @@ PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SIZE = (
 PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SCALE = (
     "The overlay on page {page_name} was left out of the PDF because the page has "
     "no valid scale. Use Set Scale on that page, then export again."
+)
+PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_STORED_ANGLE = (
+    "The overlay on page {page_name} was left out of the PDF because its stored "
+    "angle is not valid. Use Reset Overlay Image on that page, then export again."
 )
 PDF_EXPORTER_MESSAGE_PAGE_WAS_EXPORTED_AS_A_PICTURE_BECAUSE_OVERLAY = (
     "Page {page_name} was exported as a picture because its overlay could not be "

@@ -30,6 +30,9 @@ class DatabaseConcurrencyTokenService:
         self._own_saves: dict[
             tuple[str, ResourceRef, ConcurrencyToken], ConcurrencyToken
         ] = {}
+        self._unanswered_checks: dict[
+            tuple[str, str], tuple[ExpectedResourceVersion, ...]
+        ] = {}
         self._lock = threading.Lock()
         self._mutation_locks: WeakValueDictionary[str, threading.RLock] = (
             WeakValueDictionary()
@@ -173,6 +176,25 @@ class DatabaseConcurrencyTokenService:
             while len(self._own_saves) > _OWN_SAVES_REMEMBERED:
                 del self._own_saves[next(iter(self._own_saves))]
 
+    def keep_unanswered_checks(
+        self,
+        database_id: str,
+        operation_id: str,
+        checked: tuple[ExpectedResourceVersion, ...],
+    ) -> None:
+        with self._lock:
+            self._unanswered_checks[(database_id, operation_id)] = checked
+
+    def unanswered_checks(
+        self, database_id: str, operation_id: str
+    ) -> tuple[ExpectedResourceVersion, ...]:
+        with self._lock:
+            return self._unanswered_checks.get((database_id, operation_id), ())
+
+    def forget_unanswered_checks(self, database_id: str, operation_id: str) -> None:
+        with self._lock:
+            self._unanswered_checks.pop((database_id, operation_id), None)
+
     def after_own_saves(
         self, database_id: str, versions: tuple[ExpectedResourceVersion, ...]
     ) -> tuple[ExpectedResourceVersion, ...]:
@@ -259,4 +281,9 @@ class DatabaseConcurrencyTokenService:
                 del self._tokens[key]
             self._loaded_bids = {
                 key for key in self._loaded_bids if key[0] != database_id
+            }
+            self._unanswered_checks = {
+                key: checked
+                for key, checked in self._unanswered_checks.items()
+                if key[0] != database_id
             }

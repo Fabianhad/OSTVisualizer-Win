@@ -39,7 +39,12 @@ class PageLoadStrategyService:
         show_original = show_mode in (0, 2)
         show_overlay = show_mode in (1, 2) and page.has_overlay
         page_has_dimensions = page.width_pts > 0 and page.height_pts > 0
-        show_canvas = page_has_dimensions or not has_image_file
+        load_overlay = (
+            not (has_image_file and show_original) and show_overlay and page.has_overlay
+        )
+        show_canvas = (
+            page_has_dimensions or not has_image_file or (is_pdf and load_overlay)
+        )
         view_scale = self._calculate_view_scale(
             page, show_mode, has_image_file, is_pdf, pdf_width_pts
         )
@@ -61,9 +66,6 @@ class PageLoadStrategyService:
             and page.has_overlay
         )
         load_main = has_image_file and show_original and not load_composite
-        load_overlay = (
-            not (has_image_file and show_original) and show_overlay and page.has_overlay
-        )
         needs_async_loading = bool(
             page.layer_visible and (load_composite or load_main or load_overlay)
         )

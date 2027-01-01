@@ -1,3 +1,4 @@
+from ....domain.entities.layer import normalize_layer_name
 from ....shared.texts import (
     LAYER_OPERATIONS_MESSAGE_THE_BULK_LAYER_VISIBILITY_UPDATE_AFFECTED,
     LAYER_OPERATIONS_MESSAGE_THE_BULK_LAYER_VISIBILITY_UPDATE_COULD,
@@ -8,9 +9,11 @@ from ...database.bid_owned_identity import (
     require_single_bid_scope_for_uids,
     require_unique_bid_owned_uid_matches,
 )
+from ...parsers.utils.parser import decode_value
 from ..schema_contract import DEFAULT_LAYER_ROWS
 from .constants import LAYER_REFERENCE_TABLES
 from .identity_allocation import AccessIdentityAllocationMixin
+from .shown_name import require_shown_name
 
 _SWAPPED_LAYER_COUNT = 2
 
@@ -97,6 +100,16 @@ def _is_shared_locked_template_row(cursor, schema, layer_uids, bid_uid) -> bool:
     return False
 
 
+def _with_layers_shown_as_one(cursor, bid_uid: int, layer_uids: list[int]) -> list[int]:
+    cursor.execute("SELECT [UID], [Name] FROM [BidLayers] WHERE [BidUID] = ?", bid_uid)
+    names = {
+        int(row[0]): normalize_layer_name(decode_value(row[1]))
+        for row in cursor.fetchall()
+    }
+    shown_names = {names[uid] for uid in layer_uids}
+    return [uid for uid, name in names.items() if name in shown_names]
+
+
 class LayerOperationsMixin(AccessIdentityAllocationMixin):
     def update_layer_show(
         self,
@@ -111,14 +124,18 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
             schema = self._schema(conn)
             self._require_write_columns(schema, "BidLayers", ("UID", "Show"))
             cursor = conn.cursor()
-            require_single_bid_scope_for_uids(cursor, "BidLayers", (layer_uid,))
+            owner_uid = require_single_bid_scope_for_uids(
+                cursor, "BidLayers", (layer_uid,)
+            )
             if _is_shared_locked_template_row(cursor, schema, (layer_uid,), bid_uid):
                 return False
-            cursor.execute(
-                "UPDATE [BidLayers] SET [Show] = ? WHERE [UID] = ?",
-                show_value,
-                int(layer_uid),
-            )
+            for uid in _with_layers_shown_as_one(cursor, owner_uid, [int(layer_uid)]):
+                cursor.execute(
+                    "UPDATE [BidLayers] SET [Show] = ? WHERE [UID] = ? AND [BidUID] = ?",
+                    show_value,
+                    uid,
+                    owner_uid,
+                )
             return True
 
     def read_layer_settings(
@@ -406,6 +423,9 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
                 normalized_uids = [uid for uid in normalized_uids if uid in own_uids]
                 if not normalized_uids:
                     return True
+                normalized_uids = _with_layers_shown_as_one(
+                    cursor, int(bid_uid), normalized_uids
+                )
                 chunks = [
                     normalized_uids[start : start + BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE]
                     for start in range(
@@ -473,7 +493,9 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
             )
             return True
 
-    def update_layer_name(self, db_path: str, layer_uid: str, name: str) -> bool:
+    def update_layer_name(
+        self, db_path: str, layer_uid: str, name: str, shown_name: str | None = None
+    ) -> bool:
         with self._connection(db_path) as conn:
             schema = self._schema(conn)
             self._require_write_columns(schema, "BidLayers", ("UID", "Name"))
@@ -484,6 +506,7 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
                 where_parts.append("[IsLocked] = 0")
             cursor = conn.cursor()
             require_single_bid_scope_for_uids(cursor, "BidLayers", (layer_uid,))
+            require_shown_name(cursor, "BidLayers", int(layer_uid), shown_name, name)
             cursor.execute(
                 _UPDATE_LAYER_NAME_UPDATE_SQL.format(
                     where_parts_sql=" AND ".join(where_parts)
@@ -503,7 +526,7 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
             return cursor.fetchone() is not None
 
     def update_default_layer_name(
-        self, db_path: str, layer_uid: str, name: str
+        self, db_path: str, layer_uid: str, name: str, shown_name: str | None = None
     ) -> bool:
         with self._connection(db_path) as conn:
             schema = self._schema(conn)
@@ -512,6 +535,7 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
             )
             cursor = conn.cursor()
             require_unique_bid_owned_uid_matches(cursor, "BidLayers", (layer_uid,))
+            require_shown_name(cursor, "BidLayers", int(layer_uid), shown_name, name)
             cursor.execute(
                 "UPDATE [BidLayers] SET [Name] = ? "
                 "WHERE [UID] = ? AND [IsTemplate] <> 0",

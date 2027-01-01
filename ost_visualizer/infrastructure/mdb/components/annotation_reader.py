@@ -76,6 +76,7 @@ def _stroked_shape_builder(annotation_type: str, *, layered: bool):
             color=_resolve_color(row.Color),
             width=_stroke_width(row),
             visible=visible,
+            stored_without_layer=layered and row.BidLayerUID is None,
         )
 
     return build
@@ -149,6 +150,7 @@ def _build_text(row, layer_mapper) -> BidAnnotation | None:
         width=0.0,
         properties=props,
         visible=visible,
+        stored_without_layer=row.BidLayerUID is None,
     )
 
 
@@ -166,6 +168,7 @@ def _build_highlight(row, layer_mapper) -> BidAnnotation | None:
         color=_resolve_color(row.Color),
         width=0.0,
         visible=visible,
+        stored_without_layer=row.BidLayerUID is None,
     )
 
 
@@ -205,6 +208,7 @@ def _build_hotlink(row, layer_mapper) -> BidAnnotation | None:
             "BidPageViewUID": (str(row.BidPageViewUID) if row.BidPageViewUID else None),
         },
         visible=visible,
+        stored_without_layer=row.BidLayerUID is None,
     )
 
 
@@ -225,6 +229,7 @@ def _build_callout(row, layer_mapper) -> BidAnnotation | None:
         width=_stroke_width(row),
         properties=props,
         visible=visible,
+        stored_without_layer=row.BidLayerUID is None,
     )
 
 

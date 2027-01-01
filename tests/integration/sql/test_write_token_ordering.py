@@ -54,6 +54,10 @@ from tests.helpers.sql.collaboration import (
 # negative check, so it is generous compared with the microseconds a start takes.
 _NEGATIVE_WINDOW = 0.25
 
+_NO_LISTED_NAMES = SimpleNamespace(
+    find_listed_name=lambda *_args, **_kwargs: None, find_listed_file=lambda _path: None
+)
+
 
 def _blocked_mutation_was_not_released() -> AssertionError:
     return AssertionError("blocked mutation was not released")
@@ -70,6 +74,7 @@ class WriteTokenOrderingCollaborationTests(unittest.TestCase):
         )
         events = _EventBus()
         service = ProjectWriteService.__new__(ProjectWriteService)
+        service._project_data = _NO_LISTED_NAMES
         service._database_capability_service = SimpleNamespace(
             is_editable=lambda *_args: True
         )
@@ -188,6 +193,7 @@ class WriteTokenOrderingCollaborationTests(unittest.TestCase):
 
         executor = _AdvancingExecutor()
         service = ProjectWriteService.__new__(ProjectWriteService)
+        service._project_data = _NO_LISTED_NAMES
         service._database_capability_service = SimpleNamespace(
             is_editable=lambda *_args: True
         )
@@ -259,6 +265,7 @@ class WriteTokenOrderingCollaborationTests(unittest.TestCase):
 
         def service():
             instance = ProjectWriteService.__new__(ProjectWriteService)
+            instance._project_data = _NO_LISTED_NAMES
             instance._database_capability_service = SimpleNamespace(
                 is_editable=lambda *_args: True
             )
@@ -326,6 +333,7 @@ class WriteTokenOrderingCollaborationTests(unittest.TestCase):
                 )
 
         service = ProjectWriteService.__new__(ProjectWriteService)
+        service._project_data = _NO_LISTED_NAMES
         service._database_capability_service = SimpleNamespace(
             is_editable=lambda *_args: True
         )
@@ -389,6 +397,7 @@ class WriteTokenOrderingCollaborationTests(unittest.TestCase):
                 )
 
         service = ProjectWriteService.__new__(ProjectWriteService)
+        service._project_data = _NO_LISTED_NAMES
         service._database_capability_service = SimpleNamespace(
             is_editable=lambda *_args: True
         )

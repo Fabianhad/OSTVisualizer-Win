@@ -969,6 +969,9 @@ class ModelReconciliation:
     def damaged_bid(self, _database_id):
         return None
 
+    def forget_damaged_shared_rows(self, _database_id):
+        return None
+
     def apply(self, hydrated, projection_barrier=None, *, local_completion=False):
         full = getattr(hydrated, "full", False)
         kind = "full" if full else ("local" if local_completion else "remote")

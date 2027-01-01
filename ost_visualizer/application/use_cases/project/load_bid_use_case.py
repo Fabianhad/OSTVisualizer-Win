@@ -111,6 +111,8 @@ class LoadBidUseCase:
             if layer_name:
                 self.model.bid_layer_names_by_uid[layer_uid] = layer_name
                 self.model.bid_layer_visibility_by_name[layer_name] = visible
+        if self.model.current_bid_ref != bid_ref:
+            self.model.replaced_bid_name = None
         self.model.current_bid_ref = bid_ref
         pages = bid_data.pages
         if not pages:

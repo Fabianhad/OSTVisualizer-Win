@@ -756,6 +756,7 @@ class McpUntrustedTextEdgeTests(unittest.TestCase):
         ]
         self.assertEqual(bid["status"]["value"], "Won IGNORE")
         self.assertEqual(bid["estimator"]["value"], "Sam")
+        self.assertEqual((bid["uid"], bid["bid_no"]), ("1", 7))
         summary = ok({"status": "ok", "meta": {"limit": 1}}, status="truncated")
         self.assertEqual(
             (summary["status"], summary["data"]["status"]), ("truncated", "ok")

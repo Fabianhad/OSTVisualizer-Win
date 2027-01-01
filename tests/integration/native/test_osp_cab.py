@@ -154,12 +154,18 @@ class OspNativeCabImportTests(unittest.TestCase):
                 self.assertRaisesRegex(
                     ValueError,
                     "The OSP file is damaged or uses an unsupported format",
-                ),
+                ) as refused,
             ):
                 osp_importer.import_osp_mutation(
                     str(osp_path), "target.sql", "project-1", object()
                 )
-            self.assertIn("exactly one top-level .ost file", "\n".join(logs.output))
+            self.assertIn(
+                "exactly one top-level .ost file", str(refused.exception.__cause__)
+            )
+            self.assertEqual(
+                logs.records[0].getMessage(),
+                f"Cannot import OSP {osp_path}: _OspFormatError",
+            )
             self.assertEqual(importer.calls, [])
 
     def test_native_cab_round_trip_preserves_utf8_paths_and_member_names(self):

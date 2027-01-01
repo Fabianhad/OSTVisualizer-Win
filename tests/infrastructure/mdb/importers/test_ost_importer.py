@@ -1,3 +1,4 @@
+import itertools
 import logging
 import re
 import sqlite3
@@ -7,6 +8,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import pyodbc
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
@@ -24,6 +27,7 @@ from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
 from ost_visualizer.infrastructure.mdb.raw_bid_integrity import (
     validate_raw_bid_integrity,
 )
+from ost_visualizer.infrastructure.mdb.schema_compatibility import MdbReadError
 from ost_visualizer.infrastructure.mdb.xml_documents import (
     parse_xml_text,
 )
@@ -319,10 +323,19 @@ class OstImporterRelationshipTests(unittest.TestCase):
         self.assertEqual(len(logs.output), 1)
         self.assertIn("Skipping 3 invalid takeoff(s)", logs.output[0])
         self.assertIn("missing-parent roots", logs.output[0])
-        self.assertIn("BidTakeoffs.UID=32 ParentUID=999", logs.output[0])
+        self.assertIn(
+            "BidTakeoffs.UID=32 ParentUID refers to missing BidTakeoffs.UID",
+            logs.output[0],
+        )
         self.assertIn("skipped dependent descendants", logs.output[0])
-        self.assertIn("BidTakeoffs.UID=33 ParentUID=32", logs.output[0])
-        self.assertIn("BidTakeoffs.UID=34 ParentUID=33", logs.output[0])
+        self.assertIn(
+            "BidTakeoffs.UID=33 ParentUID refers to missing BidTakeoffs.UID",
+            logs.output[0],
+        )
+        self.assertIn(
+            "BidTakeoffs.UID=34 ParentUID refers to missing BidTakeoffs.UID",
+            logs.output[0],
+        )
 
     def test_ost_import_resolves_child_before_parent_after_full_parse(self):
         xml = """
@@ -433,22 +446,22 @@ class OstImporterRelationshipTests(unittest.TestCase):
             (
                 "BidLayers",
                 '<BidLayer UID="0" BidUID="1" Name="Layer"/>',
-                "BidLayers.UID=0 has malformed UID=0",
+                "BidLayers.UID=0 has malformed UID",
             ),
             (
                 "BidConditionFolders",
                 '<BidConditionFolder UID="   " BidUID="1" Name="Folder"/>',
-                "BidConditionFolders.UID=    has malformed UID=   ",
+                "BidConditionFolders.UID=<not a number> has malformed UID",
             ),
             (
                 "BidZones",
                 '<BidZone BidUID="1" Name="Zone"/>',
-                "BidZones.UID=<no UID> has malformed UID=<missing>",
+                "BidZones.UID=<no UID> has malformed UID",
             ),
             (
                 "BidTypAreas",
                 '<BidTypArea UID="not-a-uid" BidUID="1"/>',
-                "BidTypAreas.UID=not-a-uid has malformed UID=not-a-uid",
+                "BidTypAreas.UID=<not a number> has malformed UID",
             ),
         ):
             with self.subTest(table=table):
@@ -477,7 +490,7 @@ class OstImporterRelationshipTests(unittest.TestCase):
         cases = (
             (
                 '<Bid UID="0" JobName="Imported"/>',
-                "Bids.UID=0 has malformed UID=0",
+                "Bids.UID=0 has malformed UID",
             ),
             (
                 """
@@ -490,7 +503,7 @@ class OstImporterRelationshipTests(unittest.TestCase):
                   </BidNamedViews>
                 </Bid>
                 """,
-                "BidNamedViews.UID=0 has malformed UID=0",
+                "BidNamedViews.UID=0 has malformed UID",
             ),
         )
         for bid_xml, expected in cases:
@@ -515,11 +528,11 @@ class OstImporterRelationshipTests(unittest.TestCase):
         cases = (
             (
                 'UID="not-a-uid"',
-                "BidTakeoffs.UID=not-a-uid has malformed UID=not-a-uid",
+                "BidTakeoffs.UID=<not a number> has malformed UID",
             ),
             (
                 'UID="30" ParentUID="not-a-uid"',
-                "BidTakeoffs.UID=30 has malformed ParentUID=not-a-uid",
+                "BidTakeoffs.UID=30 has malformed ParentUID",
             ),
         )
         for takeoff_identity, expected_diagnostic in cases:
@@ -652,7 +665,7 @@ class OstImporterRelationshipTests(unittest.TestCase):
                     OstImporter(writer).import_ost(str(ost_path), "target.mdb")
                 )
         self.assertIn(
-            "BidTakeoffs.UID=30 BidConditionUID=<missing> missing BidConditions.UID",
+            "BidTakeoffs.UID=30 BidConditionUID refers to missing BidConditions.UID",
             logs.output[0],
         )
         self.assertEqual(
@@ -715,8 +728,9 @@ class OstImporterRelationshipTests(unittest.TestCase):
                 self.assertEqual(row, (None, None, geometry))
         warning = logs.output[0]
         self.assertIn("6 missing annotation takeoff attachment reference(s)", warning)
+        self.assertEqual(warning.count(" refers to missing BidTakeoffs.UID"), 6)
         for uid in range(901, 907):
-            self.assertIn(f"={uid} missing BidTakeoffs.UID", warning)
+            self.assertNotIn(str(uid), warning)
 
     def test_ost_import_still_rejects_takeoff_with_missing_condition(self):
         xml = """
@@ -756,7 +770,10 @@ class OstImporterRelationshipTests(unittest.TestCase):
                 self.assertFalse(
                     OstImporter(writer).import_ost(str(ost_path), "target.mdb")
                 )
-        self.assertIn("BidTakeoffs.UID=30 BidConditionUID=999", logs.output[0])
+        self.assertIn(
+            "BidTakeoffs.UID=30 BidConditionUID refers to missing BidConditions.UID",
+            logs.output[0],
+        )
         bid_count = connection.execute("SELECT COUNT(*) FROM Bids").fetchone()[0]
         self.assertEqual(bid_count, 0)
         self.assertEqual(
@@ -961,7 +978,10 @@ class OstImporterRelationshipTests(unittest.TestCase):
                     OstImporter(writer).import_ost(str(ost_path), "target.mdb")
                 )
         self.assertIn("missing selected-page reference", logs.output[0])
-        self.assertIn("BidSettings.UID=30 BidPageSelectedUID=999", logs.output[0])
+        self.assertIn(
+            "BidSettings.UID=30 BidPageSelectedUID refers to missing BidPages.UID",
+            logs.output[0],
+        )
         selected_uid = connection.execute(
             "SELECT BidPageSelectedUID FROM BidSettings"
         ).fetchone()[0]
@@ -1024,7 +1044,7 @@ class OstImporterRelationshipTests(unittest.TestCase):
                     OstImporter(writer).import_ost(str(ost_path), "target.mdb")
                 )
         self.assertIn(
-            "BidSettings.UID=30 BidPageSelectedUID=not-a-uid missing BidPages.UID",
+            "BidSettings.UID=30 BidPageSelectedUID refers to missing BidPages.UID",
             logs.output[0],
         )
         self.assertEqual(
@@ -1162,7 +1182,10 @@ class OstImporterRelationshipTests(unittest.TestCase):
                     OstImporter(writer).import_ost(str(ost_path), "target.mdb")
                 )
         self.assertIn("invalid database references", logs.output[0])
-        self.assertIn("BidHotLinks.UID=43 BidLayerUID=99", logs.output[0])
+        self.assertIn(
+            "BidHotLinks.UID=43 BidLayerUID refers to missing BidLayers.UID",
+            logs.output[0],
+        )
         bid_count = connection.execute("SELECT COUNT(*) FROM Bids").fetchone()[0]
         named_view_count = connection.execute(
             "SELECT COUNT(*) FROM BidNamedViews"
@@ -1533,7 +1556,7 @@ class OstImporterFailurePathTests(unittest.TestCase):
         self.assertTrue(OstImporter(writer).import_ost(source, "t.mdb"))
         self.assertIsNone(writer.calls[0][3])
 
-    def test_import_ost_logs_and_swallows_writer_exceptions(self):
+    def test_import_ost_logs_only_the_type_of_a_writer_exception(self):
         source = self._write('<XML_ROOT><Bid UID="1"/></XML_ROOT>')
         writer = _RecordingImportWriter(error=RuntimeError("disk full"))
         with self.assertLogs(_OST_LOGGER, level="ERROR") as logs:
@@ -1542,9 +1565,23 @@ class OstImporterFailurePathTests(unittest.TestCase):
         self.assertEqual(len(writer.calls), 1)
         self.assertEqual(len(logs.records), 1)
         self.assertEqual(
-            logs.records[0].getMessage(), f"Failed to import OST file {source}"
+            logs.records[0].getMessage(),
+            f"Failed to import OST file {source}: RuntimeError",
         )
-        self.assertIs(logs.records[0].exc_info[0], RuntimeError)
+        self.assertIsNone(logs.records[0].exc_info)
+
+    def test_an_unreadable_target_is_logged_with_its_type_only(self):
+        source = self._write('<XML_ROOT><Bid UID="1"/></XML_ROOT>')
+        error = MdbReadError(pyodbc.Error("HY000", "Smith House"), "Bids")
+        writer = _RecordingImportWriter(error=error)
+        with self.assertLogs(_OST_LOGGER, level="ERROR") as logs:
+            result = OstImporter(writer).import_ost(source, "t.mdb")
+        self.assertIs(result.status, ImportStatus.UNEXPECTED)
+        self.assertEqual(result.message, str(error))
+        self.assertEqual(
+            logs.output,
+            [f"ERROR:{_OST_LOGGER}:Failed to import OST file {source}: MdbReadError"],
+        )
 
     def test_a_failed_commit_reaches_the_caller(self):
         source = self._write('<XML_ROOT><Bid UID="1"/></XML_ROOT>')
@@ -1581,9 +1618,10 @@ class OstImporterFailurePathTests(unittest.TestCase):
                 self.assertFalse(outcome)
                 self.assertEqual(writer.calls, [])
                 self.assertEqual(
-                    logs.records[-1].getMessage(), f"Failed to import OST file {source}"
+                    logs.records[-1].getMessage(),
+                    f"Failed to import OST file {source}: {error_type.__name__}",
                 )
-                self.assertIs(logs.records[-1].exc_info[0], error_type)
+                self.assertIsNone(logs.records[-1].exc_info)
 
     def test_import_ost_mutation_propagates_validation_failures_untouched(self):
         takeoff_xml = """
@@ -2020,7 +2058,7 @@ class OstImporterParsingAndRemapContractTests(unittest.TestCase):
         self.assertEqual(
             logs.records[0].getMessage(),
             "Rejecting OST import because it contains invalid database references: "
-            "BidPages.UID=20 MasterPageUID=99 missing BidPages.UID",
+            "BidPages.UID=20 MasterPageUID refers to missing BidPages.UID",
         )
 
     def test_skipped_takeoff_warning_lists_roots_and_only_then_descendants(self):
@@ -2045,7 +2083,7 @@ class OstImporterParsingAndRemapContractTests(unittest.TestCase):
             [
                 (
                     "Skipping 1 invalid takeoff(s) during OST import; missing-parent "
-                    "roots: BidTakeoffs.UID=32 ParentUID=999 missing BidTakeoffs.UID"
+                    "roots: BidTakeoffs.UID=32 ParentUID refers to missing BidTakeoffs.UID"
                 )
             ],
         )
@@ -2056,9 +2094,9 @@ class OstImporterParsingAndRemapContractTests(unittest.TestCase):
             [
                 (
                     "Skipping 2 invalid takeoff(s) during OST import; missing-parent "
-                    "roots: BidTakeoffs.UID=32 ParentUID=999 missing BidTakeoffs.UID; "
+                    "roots: BidTakeoffs.UID=32 ParentUID refers to missing BidTakeoffs.UID; "
                     "skipped dependent descendants: "
-                    "BidTakeoffs.UID=33 ParentUID=32 missing BidTakeoffs.UID"
+                    "BidTakeoffs.UID=33 ParentUID refers to missing BidTakeoffs.UID"
                 )
             ],
         )
@@ -2075,12 +2113,12 @@ class OstImporterParsingAndRemapContractTests(unittest.TestCase):
             (
                 "non-ascii digits",
                 'UID="30" BidUID="1" BidPageUID="٢٣"',
-                "BidNamedViews.UID=30 BidPageUID=٢٣ missing BidPages.UID",
+                "BidNamedViews.UID=30 BidPageUID refers to missing BidPages.UID",
             ),
             (
                 "row without uid",
                 'BidUID="1" BidPageUID="99"',
-                "BidNamedViews.UID=<no UID> has malformed UID=<missing>",
+                "BidNamedViews.UID=<no UID> has malformed UID",
             ),
         ):
             with self.subTest(case=label):
@@ -2113,7 +2151,7 @@ class OstImporterParsingAndRemapContractTests(unittest.TestCase):
             logs.records[0].getMessage(),
         )
         self.assertIn(
-            "BidNamedViews.UID=30 BidPageUID=1 missing BidPages.UID",
+            "BidNamedViews.UID=30 BidPageUID refers to missing BidPages.UID",
             logs.records[0].getMessage(),
         )
 
@@ -2145,7 +2183,7 @@ class OstImporterSeverityAndBlankReferenceTests(unittest.TestCase):
                 selected,
                 (
                     "Cleared 1 missing selected-page reference(s) during OST import: "
-                    "BidSettings.UID=30 BidPageSelectedUID=999 missing BidPages.UID"
+                    "BidSettings.UID=30 BidPageSelectedUID refers to missing BidPages.UID"
                 ),
             ),
             (
@@ -2154,7 +2192,7 @@ class OstImporterSeverityAndBlankReferenceTests(unittest.TestCase):
                 (
                     "Cleared 1 missing annotation takeoff attachment reference(s) "
                     "during OST import: "
-                    "BidDimensions.UID=31 BidTakeoffFromUID=901 missing BidTakeoffs.UID"
+                    "BidDimensions.UID=31 BidTakeoffFromUID refers to missing BidTakeoffs.UID"
                 ),
             ),
         ):
@@ -2285,8 +2323,8 @@ class OstImporterSeverityAndBlankReferenceTests(unittest.TestCase):
                     logging.ERROR,
                     (
                         "Rejecting OST import because it contains invalid database "
-                        "references: BidNamedViews.UID=32 BidUID=2 missing Bids.UID; "
-                        "BidNamedViews.UID=31 BidPageUID=99 missing BidPages.UID"
+                        "references: BidNamedViews.UID=32 BidUID refers to missing Bids.UID; "
+                        "BidNamedViews.UID=31 BidPageUID refers to missing BidPages.UID"
                     ),
                 )
             ],
@@ -2313,7 +2351,7 @@ class OstImporterSeverityAndBlankReferenceTests(unittest.TestCase):
                 ):
                     self._validated(xml)
                 self.assertIn(
-                    f"BidNamedViews.UID=30 BidPageUID={value} missing BidPages.UID",
+                    "BidNamedViews.UID=30 BidPageUID refers to missing BidPages.UID",
                     logs.records[0].getMessage(),
                 )
 
@@ -2411,7 +2449,7 @@ class OstImporterStaleNamedViewCountAndMissingPageTests(unittest.TestCase):
                 (
                     "Discarded 1 stale Named View(s) and 2 dependent Hot Link(s) during "
                     "OST import for Bid 1; absent Page references: "
-                    "BidNamedViews.UID=30 BidPageUID=99 missing BidPages.UID"
+                    "BidNamedViews.UID=30 BidPageUID refers to missing BidPages.UID"
                 )
             ],
         )
@@ -2453,7 +2491,7 @@ class OstImporterStaleNamedViewCountAndMissingPageTests(unittest.TestCase):
                 (
                     "Discarded 1 stale Named View(s) and 0 dependent Hot Link(s) during "
                     "OST import for Bid 1; absent Page references: "
-                    "BidNamedViews.UID=31 BidPageUID=99 missing BidPages.UID"
+                    "BidNamedViews.UID=31 BidPageUID refers to missing BidPages.UID"
                 )
             ],
         )
@@ -2548,7 +2586,7 @@ class OstImportResultTests(unittest.TestCase):
                 self.assertEqual(writer.calls, [])
                 self.assertEqual(self._queued_message(xml), message)
 
-    def test_a_note_or_comment_that_cannot_be_stored_refuses_the_import(self):
+    def test_a_note_or_annotation_text_that_cannot_be_stored_refuses_the_import(self):
         source = """
             <XML_ROOT>
               <Bid UID="1" Notes="{Bids}">
@@ -2563,12 +2601,27 @@ class OstImportResultTests(unittest.TestCase):
                       <BidComment UID="30" BidUID="1" BidPageUID="20"
                                   Comment="{BidComments}"/>
                     </BidComments>
+                    <BidTexts>
+                      <BidText UID="31" BidUID="1" BidPageUID="20"
+                               Name="{BidTexts}"/>
+                    </BidTexts>
+                    <BidCallOuts>
+                      <BidCallOut UID="32" BidUID="1" BidPageUID="20"
+                                  Name="{BidCallOuts}"/>
+                    </BidCallOuts>
                   </BidPage>
                 </BidPages>
               </Bid>
             </XML_ROOT>
             """
-        fields = ("Bids", "BidConditions", "BidZones", "BidComments")
+        fields = (
+            "Bids",
+            "BidConditions",
+            "BidZones",
+            "BidComments",
+            "BidTexts",
+            "BidCallOuts",
+        )
         storable = dict.fromkeys((*fields, "other"), "Cost 5 \u20ac")
         writer = _RecordingImportWriter()
         result = OstImporter(writer).import_ost(
@@ -2583,14 +2636,221 @@ class OstImportResultTests(unittest.TestCase):
                 result = self._local(xml, writer)
                 message = (
                     "The OST file was not imported because this database cannot store "
-                    'the character "\u03a9" (U+03A9) in a note or comment of the file. '
-                    "Remove or replace that character, then try again."
+                    'the character "\u03a9" (U+03A9) in a note, comment, text or '
+                    "callout of the file. Remove or replace that character, then try "
+                    "again."
                 )
                 self.assertEqual(
                     (result.status, result.message), (ImportStatus.UNEXPECTED, message)
                 )
                 self.assertEqual(writer.calls, [])
                 self.assertEqual(self._queued_message(xml), message)
+
+    CONDITION_WITHOUT_A_BID_XML = """
+        <XML_ROOT>
+          <Bid UID="1">
+            <BidConditions>
+              <BidCondition UID="9" BidUID="1" Name="Shown"/>
+              <BidCondition UID="10" {condition}/>
+            </BidConditions>
+            <BidPages>
+              <BidPage UID="20" BidUID="1">
+                <BidTakeoffs>
+                  <BidTakeoff UID="30" BidUID="1" BidPageUID="20" BidConditionUID="9"/>
+                  <BidTakeoff UID="31" {takeoff} BidPageUID="20" BidConditionUID="10"/>
+                </BidTakeoffs>
+              </BidPage>
+            </BidPages>
+          </Bid>
+        </XML_ROOT>
+        """
+
+    def test_a_shown_takeoff_of_a_condition_without_a_bid_refuses_the_import(self):
+        named = (
+            "The file was not imported because it has a takeoff of the condition "
+            '"Slab {4}", and that condition has no bid number in the file. '
+            "The imported bid could not be opened."
+        )
+        nameless = (
+            "The file was not imported because it has a takeoff of a condition that "
+            "has neither a name nor a bid number in the file. The imported bid could "
+            "not be opened."
+        )
+        for condition, message in (
+            ('Name="Slab {4}"', named),
+            ('BidUID="" Name="Slab {4}"', named),
+            ('BidUID="0" Name=" Slab {4} "', named),
+            ('BidUID="NULL" Name="Slab {4}"', named),
+            ("", nameless),
+            ('Name="  "', nameless),
+        ):
+            with self.subTest(condition=condition):
+                xml = self.CONDITION_WITHOUT_A_BID_XML.format(
+                    condition=condition, takeoff='BidUID="1"'
+                )
+                writer = _RecordingImportWriter()
+                result = self._local(xml, writer)
+                self.assertEqual(
+                    (result.status, result.message),
+                    (ImportStatus.INVALID_TAKEOFFS, message),
+                )
+                self.assertEqual(writer.calls, [])
+                self.assertEqual(self._queued_message(xml), message)
+
+    def test_a_condition_without_a_bid_is_imported_when_no_shown_takeoff_needs_it(self):
+        for takeoff in (
+            "",
+            'BidUID="0"',
+            'BidUID="NULL"',
+            'BidUID="1" ParentUID="99"',
+        ):
+            with self.subTest(takeoff=takeoff):
+                xml = self.CONDITION_WITHOUT_A_BID_XML.format(
+                    condition='Name="Hidden"', takeoff=takeoff
+                )
+                writer = _RecordingImportWriter()
+                self.assertTrue(
+                    OstImporter(writer).import_ost(self._write(xml), "target.mdb")
+                )
+                (call,) = writer.calls
+                self.assertEqual(
+                    [row["UID"] for row in call[1].bid_tables["BidConditions"]],
+                    ["9", "10"],
+                )
+
+    ROWS_WITHOUT_A_BID_XML = """
+        <XML_ROOT>
+          <Bid UID="1">
+            <BidConditions>
+              <BidCondition UID="9" BidUID="1" Name="Other"/>
+              <BidCondition UID="10" BidUID="1" Name="{condition_name}"/>
+            </BidConditions>
+            <BidAreas>
+              <BidArea UID="41" {inner_area} Name="Room" ParentUID="40"/>
+              <BidArea UID="40" {area}/>
+            </BidAreas>
+            <BidPages>
+              <BidPage UID="19" BidUID="1" Name="Other"/>
+              <BidPage UID="20" {page}>
+                <BidTakeoffs>
+                  <BidTakeoff UID="31" {cutout} BidPageUID="20" BidConditionUID="10"
+                              ParentUID="30"/>
+                  <BidTakeoff UID="30" {takeoff} BidPageUID="20"
+                              BidConditionUID="10"/>
+                </BidTakeoffs>
+              </BidPage>
+            </BidPages>
+          </Bid>
+        </XML_ROOT>
+        """
+    NO_BID_SPELLINGS = ("", 'BidUID=""', 'BidUID="0"', 'BidUID="NULL"')
+
+    def _xml_with(self, **rows):
+        with_a_bid = {
+            "condition_name": "Slab {4}",
+            "page": 'BidUID="1" Name="A-{101}"',
+            "takeoff": 'BidUID="1"',
+            "cutout": 'BidUID="1"',
+            "area": 'BidUID="1" Name="Floor {1}"',
+            "inner_area": 'BidUID="1"',
+        }
+        return self.ROWS_WITHOUT_A_BID_XML.format(**{**with_a_bid, **rows})
+
+    def _assert_refused(self, rows, message):
+        xml = self._xml_with(**rows)
+        writer = _RecordingImportWriter()
+        result = self._local(xml, writer)
+        self.assertEqual(
+            (result.status, result.message), (ImportStatus.INVALID_TAKEOFFS, message)
+        )
+        self.assertEqual(writer.calls, [])
+        self.assertEqual(self._queued_message(xml), message)
+
+    def test_a_shown_takeoff_on_a_page_without_a_bid_refuses_the_import(self):
+        named = (
+            'The file was not imported because it has a takeoff on the page "A-{101}", '
+            "and that page has no bid number in the file. The imported bid could not "
+            "be opened."
+        )
+        nameless = (
+            "The file was not imported because it has a takeoff on a page that has "
+            "neither a name nor a bid number in the file. The imported bid could not "
+            "be opened."
+        )
+        for spelling in self.NO_BID_SPELLINGS:
+            for name, message in (
+                ('Name=" A-{101} "', named),
+                ('Name="  "', nameless),
+                ("", nameless),
+            ):
+                with self.subTest(spelling=spelling, name=name):
+                    page = f"{spelling} {name}"
+                    self._assert_refused({"page": page}, message)
+                    self._assert_refused({"page": page, "cutout": spelling}, message)
+
+    def test_a_shown_cutout_of_a_takeoff_without_a_bid_refuses_the_import(self):
+        cases = itertools.product(
+            self.NO_BID_SPELLINGS,
+            (
+                (" Slab {4} ", 'the condition "Slab {4}"'),
+                (" ", "a condition without a name"),
+            ),
+            ((" A-{101} ", 'the page "A-{101}"'), (" ", "a page without a name")),
+        )
+        for spelling, (condition, shown_condition), (page, shown_page) in cases:
+            with self.subTest(spelling=spelling, condition=condition, page=page):
+                self._assert_refused(
+                    {
+                        "takeoff": spelling,
+                        "condition_name": condition,
+                        "page": f'BidUID="1" Name="{page}"',
+                    },
+                    "The file was not imported because a takeoff of "
+                    f"{shown_condition} on {shown_page} has no bid number in the "
+                    "file, but a cutout or another takeoff belongs to it. The "
+                    "imported bid could not be opened.",
+                )
+
+    def test_a_shown_area_inside_an_area_without_a_bid_refuses_the_import(self):
+        named = (
+            'The file was not imported because the area "Floor {1}" has no bid number '
+            "in the file, but another area lies inside it. The imported bid could not "
+            "be opened."
+        )
+        nameless = (
+            "The file was not imported because an area that has neither a name nor a "
+            "bid number in the file has another area inside it. The imported bid could "
+            "not be opened."
+        )
+        for spelling in self.NO_BID_SPELLINGS:
+            for name, message in (
+                ('Name=" Floor {1} "', named),
+                ('Name="  "', nameless),
+                ("", nameless),
+            ):
+                with self.subTest(spelling=spelling, name=name):
+                    self._assert_refused({"area": f"{spelling} {name}"}, message)
+
+    def test_rows_without_a_bid_are_imported_when_only_hidden_rows_need_them(self):
+        for spelling in self.NO_BID_SPELLINGS:
+            for hidden in (
+                (),
+                ("cutout",),
+                ("takeoff", "cutout"),
+                ("page", "takeoff", "cutout"),
+                ("inner_area",),
+                ("area", "inner_area"),
+            ):
+                with self.subTest(spelling=spelling, hidden=hidden):
+                    xml = self._xml_with(**dict.fromkeys(hidden, spelling))
+                    writer = _RecordingImportWriter()
+                    self.assertTrue(
+                        OstImporter(writer).import_ost(self._write(xml), "target.mdb")
+                    )
+                    (call,) = writer.calls
+                    self.assertEqual(len(call[1].bid_tables["BidAreas"]), 2)
+                    self.assertEqual(len(call[1].bid_tables["BidPages"]), 2)
+                    self.assertEqual(len(call[1].page_tables["BidTakeoffs"]), 2)
 
     def test_an_unexpected_failure_has_no_sentence_of_its_own(self):
 
@@ -2635,4 +2895,53 @@ class OstImporterHostileXmlTests(unittest.TestCase):
                     ) as logs,
                 ):
                     OstImporter(None)._parse_ost_xml(str(ost_path))
-                self.assertIn("is not valid XML", "\n".join(logs.output))
+                (record,) = logs.records
+                self.assertEqual(
+                    record.getMessage(),
+                    f"OST file {ost_path} is not valid XML: ParseError",
+                )
+                self.assertIsNone(record.exc_info)
+
+
+class OstImporterRefusedRowLogTests(unittest.TestCase):
+    def test_the_log_of_a_refused_file_names_rows_without_their_text(self):
+        text = "Customer Smith"
+        for label, rows, expected in (
+            (
+                "reference",
+                (
+                    f'<BidPages><BidPage UID="20" BidUID="1" MasterPageUID="{text}"/>'
+                    "</BidPages>"
+                ),
+                "BidPages.UID=20 MasterPageUID refers to missing BidPages.UID",
+            ),
+            (
+                "row number",
+                f'<BidLayers><BidLayer UID="{text}" BidUID="1"/></BidLayers>',
+                "BidLayers.UID=<not a number> has malformed UID",
+            ),
+            (
+                "takeoff parent",
+                (
+                    '<BidPages><BidPage UID="20" BidUID="1"><BidTakeoffs>'
+                    f'<BidTakeoff UID="30" BidUID="1" ParentUID="{text}"/>'
+                    "</BidTakeoffs></BidPage></BidPages>"
+                ),
+                "BidTakeoffs.UID=30 has malformed ParentUID",
+            ),
+        ):
+            with self.subTest(label), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "source.ost"
+                path.write_text(
+                    f'<XML_ROOT><Bid UID="1">{rows}</Bid></XML_ROOT>',
+                    encoding="utf-8",
+                )
+                writer = _import_export_support__CapturingImportWriter()
+                with self.assertLogs(_OST_LOGGER, level="DEBUG") as logs:
+                    self.assertFalse(
+                        OstImporter(writer).import_ost(str(path), "target.mdb")
+                    )
+                logged = "\n".join(logs.output)
+                self.assertIn(expected, logged)
+                self.assertNotIn(text, logged)
+                self.assertFalse(writer.called)

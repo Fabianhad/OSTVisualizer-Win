@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TypedDict, Unpack
 
 from PySide6 import QtWidgets
@@ -46,10 +46,6 @@ from ...domain.repositories.i_annotation_view_repository import (
     IAnnotationViewRepository,
 )
 from ...domain.services.project_data_service import ProjectDataService
-from ...shared.texts import (
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_MUTATION,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
-)
 from ..coordinators.remote_plan_update_pipeline import (
     PlanProjectionHooks,
     RemotePlanUpdatePipeline,
@@ -77,13 +73,6 @@ from .ui_access_manager import (
     Feature,
     PlanSurfaceAccessContext,
     PlanSurfaceAccessState,
-)
-
-_INTERNAL_REFUSALS = frozenset(
-    {
-        SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_MUTATION,
-        SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
-    }
 )
 
 
@@ -176,6 +165,7 @@ class DetachedPageViewManager(IShutdownAware):
         self._access_listener_registered = False
         self._window: QtWidgets.QMainWindow | None = None
         self._window_undo_service: UndoRedoService | None = None
+        self._main_undo_service: UndoRedoService | None = None
         self._opening = False
         self._lifecycle_generation = 0
         self._visibility_changed_callback = None
@@ -343,6 +333,7 @@ class DetachedPageViewManager(IShutdownAware):
         self._write_service = None
         self._annotation_write_service = None
         self._saved_window_state_provider = None
+        self._main_undo_service = None
 
     def _on_window_destroyed(self, window_identity: int) -> None:
         if self._window is None or id(self._window) != window_identity:
@@ -817,6 +808,9 @@ class DetachedPageViewManager(IShutdownAware):
     def set_visibility_changed_callback(self, callback) -> None:
         self._visibility_changed_callback = callback
 
+    def set_main_undo_service(self, undo_service: UndoRedoService) -> None:
+        self._main_undo_service = undo_service
+
     def _notify_visibility_changed(self) -> None:
         if self._visibility_changed_callback:
             self._visibility_changed_callback(self.is_view_open())
@@ -1157,8 +1151,6 @@ class DetachedPageViewManager(IShutdownAware):
                 MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
             }:
                 return
-            if result.message in _INTERNAL_REFUSALS:
-                result = replace(result, message="")
             window.tell_lost_change(result, resources)
             current_view = self.repository.get_active_view()
             if (
@@ -1272,6 +1264,10 @@ class DetachedPageViewManager(IShutdownAware):
             coord_system, color_service
         )
         undo_svc = UndoRedoService(event_bus=self.event_bus)
+        if self._main_undo_service is not None:
+            undo_svc.join_main_window(
+                self._main_undo_service, self.project_data.find_settled_bid_guid
+            )
         if bid_ref:
             undo_svc.set_active_bid(bid_ref)
         annotation_write_coordinator = AnnotationWriteCoordinator(

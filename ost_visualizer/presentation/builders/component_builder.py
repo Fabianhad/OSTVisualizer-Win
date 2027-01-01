@@ -520,6 +520,7 @@ class ComponentBuilder:
         parts.ui_event_handler.set_plan_texture_provider(
             page_plane_provider.build_for_scene
         )
+        parts.ui_event_handler.set_page_size_provider(renderers.page_cache)
         parts.plan_view = TakeoffPlanView(
             parts.color_service,
             renderers.rendering_service,

@@ -1397,7 +1397,7 @@ class SettingsBarAreaPickerBranchTests(unittest.TestCase):
     def test_a_refused_area_save_names_a_locked_bid(self):
         generic = "Your change was not saved. The operation could not be completed."
         locked = "Your change was not saved. The bid is locked."
-        lasting = {"unsaved_change": True, "repeated": True}
+        lasting = {"unsaved_change": True, "repeated": True, "still_true": None}
         for sql, state, boxes, notices in (
             (True, "locked", [], [(locked, lasting)]),
             (True, "no permission", [], []),

@@ -181,6 +181,12 @@ class _ProjectData:
             return self.project_uid
         return None
 
+    def find_listed_file(self, _database_id):
+        return None
+
+    def find_listed_name(self, _database_id, _uid, *, is_project=False):
+        return None
+
     def get_hierarchy(self):
         return _hierarchy_with_bids(self.bid_ref.bid_uid)
 

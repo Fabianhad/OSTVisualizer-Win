@@ -31,6 +31,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     CollaborationMutationType,
     ConcurrencyToken,
     DatabaseMutationResult,
+    DurableOperationResult,
     EditLeaseHandle,
     ExpectedResourceVersion,
     LockHolder,
@@ -65,6 +66,8 @@ from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
     InsertAnnotationSpec,
 )
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
+from ost_visualizer.application.dtos.known_entry import KnownEntry
+from ost_visualizer.application.dtos.left_out_notes_dto import LeftOutNotes
 from ost_visualizer.application.dtos.page_write_errors import (
     PAGE_DELETE_WOULD_LEAVE_NO_PAGE,
 )
@@ -83,6 +86,7 @@ from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_database_mutation_executor import (
     DatabaseCommitError,
     DatabaseWriteError,
+    ReplacedEntryError,
 )
 from ost_visualizer.application.interfaces.i_mdb_connection_manager import (
     DatabaseConnectionUnavailableError,
@@ -100,6 +104,12 @@ from ost_visualizer.application.services.project_write_service import (
     DeleteValidationResult,
     ProjectWriteService,
 )
+from ost_visualizer.application.services.sql_collaboration_coordinator import (
+    SqlCollaborationCoordinator,
+)
+from ost_visualizer.application.use_cases.project.duplicate_bid_use_case import (
+    DuplicateBidUseCase,
+)
 from ost_visualizer.application.use_cases.project.save_page_scale_use_case import (
     SavePageScaleUseCase,
 )
@@ -111,6 +121,7 @@ from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
 from ost_visualizer.domain.entities.employee import Employee
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.project_data_service import ProjectDataService
@@ -1406,7 +1417,8 @@ class BidLockPermissionTests(unittest.TestCase):
             delete_bids.calls, [((project_data.bid_ref.file_path, ["7"]), {})]
         )
         self.assertEqual(
-            duplicate_bid.calls, [((project_data.bid_ref.file_path, "7"), {})]
+            duplicate_bid.calls,
+            [((project_data.bid_ref.file_path, "7", LeftOutNotes()), {})],
         )
 
     def test_write_service_reports_failure_when_required_reload_fails(self):
@@ -1471,7 +1483,7 @@ class BidLockPermissionTests(unittest.TestCase):
         expected_error = RuntimeError("duplicate infrastructure failure")
 
         class RaisingDuplicate:
-            def execute(self, _file_path, _bid_uid):
+            def execute(self, _file_path, _bid_uid, _left_out_notes):
                 raise expected_error
 
         service._duplicate_bid = RaisingDuplicate()
@@ -1727,6 +1739,8 @@ class BidLockPermissionTests(unittest.TestCase):
             get_current_bid_ref=project_data.get_current_bid_ref,
             get_bid=project_data.get_bid,
             get_all_takeoffs=project_data.get_all_takeoffs,
+            find_listed_name=project_data.find_listed_name,
+            find_listed_file=project_data.find_listed_file,
             replace_condition_family=project_data.replace_condition_family,
         )
         delete_use_case = _permissions__UseCase(True)
@@ -2151,6 +2165,27 @@ class LayerWriteResultKeepsTheCommittedWriteTests(unittest.TestCase):
         result = service.delete_pages_result(project_data.bid_ref.file_path, ["", None])
         self.assertIsInstance(result, WriteReloadResult)
         self.assertEqual((result.write_success, delete_use_case.calls), (False, []))
+
+    def test_a_renamed_layer_redraws_only_when_its_role_changes(self):
+        for new_name, unchanged in (("Walls 2", True), ("Image", False)):
+            with self.subTest(new_name):
+                harness = _Harness({"update_layer_name": True}, sql=False)
+                shown = [BidLayer("41", "7", "Walls", True, 1)]
+                harness.data.get_bid_layer_snapshot = lambda shown=shown: list(shown)
+
+                def reload(_path, shown=shown, new_name=new_name):
+                    shown[0] = replace(shown[0], name=new_name)
+                    return True
+
+                harness.service._reload_database = reload
+                self.assertTrue(
+                    harness.service.update_layer_name_result(
+                        harness.DATABASE, "41", new_name
+                    ).success
+                )
+                ((_event, payload),) = harness.events.published
+                self.assertIs(payload["image_sources_unchanged"], unchanged)
+                self.assertIs(payload["mesh_scene_unchanged"], unchanged)
 
 
 class TakeoffLifecycleRequestTests(unittest.TestCase):
@@ -3197,7 +3232,7 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
             ),
             ("rename_project", "_rename_project"): ("database", "project-1", "Renamed"),
             ("move_bids", "_move_bids"): ("database", ["7"], "project-1", None),
-            ("duplicate_bids", "_duplicate_bid"): ("database", "7"),
+            ("duplicate_bids", "_duplicate_bid"): ("database", "7", LeftOutNotes()),
             ("delete_bids", "_delete_bids"): ("database", ["7"]),
             ("delete_projects", "_delete_projects"): ("database", ["project-1"]),
             ("update_bid_job_status", "_update_bid_job_status"): (
@@ -4234,6 +4269,7 @@ class _HarnessProjectData:
         self.bid = SimpleNamespace(uid="7")
         self.loaded_ref = BidRef("C:/jobs/test.mdb", "7")
         self.project_of_bid = None
+        self.listed_names = {}
         self.page_owners = {}
         self.conditions = {
             "10": Condition(uid="10", condition_type=Condition.TYPE_LINEAR),
@@ -4281,6 +4317,12 @@ class _HarnessProjectData:
 
     def get_all_pages(self):
         return list(self.pages.values())
+
+    def find_listed_file(self, _database_id):
+        return None
+
+    def find_listed_name(self, _database_id, uid, *, is_project=False):
+        return self.listed_names.get(("project" if is_project else "bid", uid))
 
     def get_project_bid_uids(self, _database_id, project_uids):
         return [f"{uid}1" for uid in project_uids]
@@ -6008,7 +6050,7 @@ _LOCAL_EXPECTED = {
     "duplicate_bid_result": (
         "result=WriteReloadResult(value='12', write_success=True, "
         "reload_success=True, failure_reason=None, blocked_uids=[])\n"
-        "call duplicate_bid.execute('C:/jobs/test.mdb', '7')\n"
+        "call duplicate_bid.execute('C:/jobs/test.mdb', '7', LeftOutNotes(count=0))\n"
         "request bid:7@7 child=True editors=False type=project_write\n"
         "value '12'\n"
         "record bid:12@None create\n"
@@ -6018,7 +6060,7 @@ _LOCAL_EXPECTED = {
     "duplicate_bid_result without reload": (
         "result=WriteReloadResult(value='12', write_success=True, "
         "reload_success=True, failure_reason=None, blocked_uids=[])\n"
-        "call duplicate_bid.execute('C:/jobs/test.mdb', '7')\n"
+        "call duplicate_bid.execute('C:/jobs/test.mdb', '7', LeftOutNotes(count=0))\n"
         "request bid:7@7 child=True editors=False type=project_write\n"
         "value '12'\n"
         "record bid:12@None create\n"
@@ -6420,7 +6462,7 @@ _LOCAL_EXPECTED = {
     ),
     "update_layer_name": (
         "result=True\n"
-        "call update_layer_name.execute('C:/jobs/test.mdb', '40', 'Walls')\n"
+        "call update_layer_name.execute('C:/jobs/test.mdb', '40', 'Walls', None)\n"
         "request layer:40@7 child=False editors=False type=project_write\n"
         "value True\n"
         "record layer:40@7 update fields=['name']\n"
@@ -6429,7 +6471,7 @@ _LOCAL_EXPECTED = {
     ),
     "update_default_layer_name": (
         "result=True\n"
-        "call update_layer_name.execute_default('C:/jobs/test.mdb', '40', 'Walls')\n"
+        "call update_layer_name.execute_default('C:/jobs/test.mdb', '40', 'Walls', None)\n"
         "request default_layers_collection:database@None child=False editors=False type=project_write\n"
         "value True\n"
         "record default_layers_collection:database@None update fields=['name']\n"
@@ -6452,6 +6494,8 @@ _LOCAL_EXPECTED = {
     "save_bid_selected_page": (
         "result=True\n"
         "call save_bid_selected_page.execute('C:/jobs/test.mdb', '7', '20')\n"
+        "request bid:7@7 child=False editors=False type=project_write\n"
+        "value True\n"
     ),
     "save_cover_sheet": (
         "result=True\n"
@@ -6537,7 +6581,7 @@ _LOCAL_EXPECTED = {
     ),
     "duplicate_bid": (
         "result='12'\n"
-        "call duplicate_bid.execute('C:/jobs/test.mdb', '7')\n"
+        "call duplicate_bid.execute('C:/jobs/test.mdb', '7', LeftOutNotes(count=0))\n"
         "request bid:7@7 child=True editors=False type=project_write\n"
         "value '12'\n"
         "record bid:12@None create\n"
@@ -6570,14 +6614,15 @@ _LOCAL_EXPECTED = {
     ),
     "insert_takeoffs": (
         "result=['101', '102']\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
-        "[InsertTakeoffSpec(condition_uid='10', page_uid='20', area_uid='5', "
-        "position=[1.0, 2.0], parent_uid='30', curve=-1, rotation=0.0, "
-        "is_negative=False, raw_extras={}, source_bid_uid=None), "
-        "InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', "
-        "position=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, "
-        "is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
-        "request takeoffs_collection:7@7 child=False editors=False type=takeoff_placement\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
+        "ec(condition_uid='10', page_uid='20', area_uid='5', position=[1.0, 2.0"
+        "], parent_uid='30', curve=-1, rotation=0.0, is_negative=False, raw_ext"
+        "ras={}, source_bid_uid=None, keeps_guid=False), InsertTakeoffSpec(cond"
+        "ition_uid='11', page_uid='21', area_uid='0', position=[3.0, 4.0], pare"
+        "nt_uid=None, curve=-1, rotation=0.0, is_negative=False, raw_extras={},"
+        " source_bid_uid=None, keeps_guid=False)])\n"
+        "request takeoffs_collection:7@7 child=False editors=False type=takeoff"
+        "_placement\n"
         "value ['101', '102']\n"
         "record takeoff:101@7 create\n"
         "record takeoff:102@7 create\n"
@@ -6586,16 +6631,17 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "insert_takeoffs_result without refresh": (
-        "result=WriteReloadResult(value=['101', '102'], write_success=True, "
-        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
-        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', "
-        "[InsertTakeoffSpec(condition_uid='10', page_uid='20', area_uid='5', "
-        "position=[1.0, 2.0], parent_uid='30', curve=-1, rotation=0.0, "
-        "is_negative=False, raw_extras={}, source_bid_uid=None), "
-        "InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', "
-        "position=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, "
-        "is_negative=False, raw_extras={}, source_bid_uid=None)])\n"
-        "request takeoffs_collection:7@7 child=False editors=False type=takeoff_placement\n"
+        "result=WriteReloadResult(value=['101', '102'], write_success=True, rel"
+        "oad_success=True, failure_reason=None, blocked_uids=[])\n"
+        "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
+        "ec(condition_uid='10', page_uid='20', area_uid='5', position=[1.0, 2.0"
+        "], parent_uid='30', curve=-1, rotation=0.0, is_negative=False, raw_ext"
+        "ras={}, source_bid_uid=None, keeps_guid=False), InsertTakeoffSpec(cond"
+        "ition_uid='11', page_uid='21', area_uid='0', position=[3.0, 4.0], pare"
+        "nt_uid=None, curve=-1, rotation=0.0, is_negative=False, raw_extras={},"
+        " source_bid_uid=None, keeps_guid=False)])\n"
+        "request takeoffs_collection:7@7 child=False editors=False type=takeoff"
+        "_placement\n"
         "value ['101', '102']\n"
         "record takeoff:101@7 create\n"
         "record takeoff:102@7 create\n"
@@ -6607,10 +6653,10 @@ _LOCAL_EXPECTED = {
         "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
         "ec(condition_uid='10', page_uid='20', area_uid='5', position=[1.0, 2.0"
         "], parent_uid='30', curve=-1, rotation=0.0, is_negative=False, raw_ext"
-        "ras={}, source_bid_uid=None), InsertTakeoffSpec(condition_uid='11', pa"
-        "ge_uid='21', area_uid='0', position=[3.0, 4.0], parent_uid=None, curve"
-        "=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=No"
-        "ne)])\n"
+        "ras={}, source_bid_uid=None, keeps_guid=False), InsertTakeoffSpec(cond"
+        "ition_uid='11', page_uid='21', area_uid='0', position=[3.0, 4.0], pare"
+        "nt_uid=None, curve=-1, rotation=0.0, is_negative=False, raw_extras={},"
+        " source_bid_uid=None, keeps_guid=False)])\n"
         "request condition:10@7,takeoffs_collection:7@7 child=False editors=Fal"
         "se type=takeoff_placement\n"
         "value ['101', '102']\n"
@@ -7150,10 +7196,10 @@ _QUEUE_EXPECTED = {
         "outcome committed\n"
         "executed bid:7@7,bid:8@8 child=True editors=False type=project_write i"
         "d_ok=True hash_ok=True\n"
-        "call duplicate_bid.execute('database', '7')\n"
-        "call duplicate_bid.execute('database', '8')\n"
+        "call duplicate_bid.execute('database', '7', LeftOutNotes(count=0))\n"
+        "call duplicate_bid.execute('database', '8', LeftOutNotes(count=0))\n"
         "call move_bids.execute('database', ['12', '13'], '4', None)\n"
-        "value ('12', '13')\n"
+        "value {'copied_bid_uids': ['12', '13'], 'notes_left_out': 0}\n"
         "record bid:12@12 create\n"
         "record bid:13@13 create\n"
         "record project_bids:4@None update\n"
@@ -7937,7 +7983,7 @@ _PLAN_LOCAL_EXPECTED = {
         "request annotation:line/a2@7,annotation:rect/a1@7,annotations_collecti"
         "on:7@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7 child=False e"
         "ditors=False type=plan_items_delete\n"
-        "value {'percents': [], 'references': []}\n"
+        "value {'percents': [], 'references': [], 'guids': []}\n"
         "record annotation:line/a2@7 delete\n"
         "record annotation:rect/a1@7 delete\n"
         "record annotations_collection:7@7 update\n"
@@ -7955,7 +8001,7 @@ _PLAN_LOCAL_EXPECTED = {
         "call delete_takeoffs.execute('C:/jobs/test.mdb', ['30'])\n"
         "request annotations_collection:7@7,takeoff:30@7,takeoffs_collection:7@"
         "7 child=False editors=False type=plan_items_delete\n"
-        "value {'percents': [], 'references': []}\n"
+        "value {'percents': [], 'references': [], 'guids': []}\n"
         "record annotations_collection:7@7 update\n"
         "record takeoff:30@7 delete\n"
         "record takeoffs_collection:7@7 update\n"
@@ -7968,7 +8014,7 @@ _PLAN_LOCAL_EXPECTED = {
         "call delete_annotations.execute('C:/jobs/test.mdb', [('a1', 'rect')])\n"
         "request annotation:rect/a1@7 child=False editors=False type=plan_items"
         "_delete\n"
-        "value {'percents': [], 'references': []}\n"
+        "value {'percents': [], 'references': [], 'guids': []}\n"
         "record annotation:rect/a1@7 delete\n"
         "record annotations_collection:7@7 update\n"
         "reload C:/jobs/test.mdb\n"
@@ -8136,11 +8182,11 @@ _PLAN_LOCAL_EXPECTED = {
         "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
         "ec(condition_uid='c1', page_uid='p1', area_uid='0', position=[0.0, 0.0"
         ", 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative=Fals"
-        "e, raw_extras={}, source_bid_uid=None)])\n"
+        "e, raw_extras={}, source_bid_uid=None, keeps_guid=False)])\n"
         "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
         "ec(condition_uid='c1', page_uid='p1', area_uid='0', position=[2.0, 2.0"
         ", 4.0, 2.0], parent_uid='p-new', curve=-1, rotation=0.0, is_negative=T"
-        "rue, raw_extras={}, source_bid_uid=None)])\n"
+        "rue, raw_extras={}, source_bid_uid=None, keeps_guid=False)])\n"
         "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnota"
         "tionSpec(page_uid='p1', annotation_type='namedview', position=[0.0, 0."
         "0, 1.0, 1.0], color='#000000', width=1.0, properties={}, layer_uid='',"
@@ -8155,7 +8201,8 @@ _PLAN_LOCAL_EXPECTED = {
         "7@7 child=False editors=False type=plan_items_paste\n"
         "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotati"
         "on_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}"
-        ", 'condition_uids': {}}\n"
+        ", 'condition_uids': {}, 'percents_left_out': 0, 'annotation_layers': {"
+        "}}\n"
         "record annotation:namedview/named-new@7 create\n"
         "record annotation:rect/rect-new@7 create\n"
         "record annotations_collection:7@7 update\n"
@@ -8179,11 +8226,11 @@ _PLAN_LOCAL_EXPECTED = {
         "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
         "ec(condition_uid='c9', page_uid='p1', area_uid='0', position=[0.0, 0.0"
         ", 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative=Fals"
-        "e, raw_extras={}, source_bid_uid=None)])\n"
+        "e, raw_extras={}, source_bid_uid=None, keeps_guid=False)])\n"
         "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
         "ec(condition_uid='c9', page_uid='p1', area_uid='0', position=[2.0, 2.0"
         ", 4.0, 2.0], parent_uid='p-new', curve=-1, rotation=0.0, is_negative=T"
-        "rue, raw_extras={}, source_bid_uid=None)])\n"
+        "rue, raw_extras={}, source_bid_uid=None, keeps_guid=False)])\n"
         "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnota"
         "tionSpec(page_uid='p1', annotation_type='namedview', position=[0.0, 0."
         "0, 1.0, 1.0], color='#000000', width=1.0, properties={}, layer_uid='',"
@@ -8198,7 +8245,8 @@ _PLAN_LOCAL_EXPECTED = {
         "collection:7@7 child=False editors=False type=plan_items_paste\n"
         "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotati"
         "on_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}"
-        ", 'condition_uids': {'c1': 'c9'}}\n"
+        ", 'condition_uids': {'c1': 'c9'}, 'percents_left_out': 0, 'annotation_"
+        "layers': {}}\n"
         "record annotation:namedview/named-new@7 create\n"
         "record annotation:rect/rect-new@7 create\n"
         "record annotations_collection:7@7 update\n"
@@ -8219,10 +8267,10 @@ _PLAN_QUEUE_EXPECTED = {
         "7,takeoff:30@7\n"
         "payload (InsertTakeoffSpec(condition_uid='10', page_uid='20', area_uid"
         "='5', position=[1.0, 2.0], parent_uid='30', curve=-1, rotation=0.0, is"
-        "_negative=False, raw_extras={}, source_bid_uid=None), InsertTakeoffSpe"
-        "c(condition_uid='11', page_uid='21', area_uid='0', position=[3.0, 4.0]"
-        ", parent_uid=None, curve=-1, rotation=0.0, is_negative=False, raw_extr"
-        "as={}, source_bid_uid=None))\n"
+        "_negative=False, raw_extras={}, source_bid_uid=None, keeps_guid=False)"
+        ", InsertTakeoffSpec(condition_uid='11', page_uid='21', area_uid='0', p"
+        "osition=[3.0, 4.0], parent_uid=None, curve=-1, rotation=0.0, is_negati"
+        "ve=False, raw_extras={}, source_bid_uid=None, keeps_guid=False))\n"
         "lease=False\n"
         "outcome committed\n"
         "executed condition:10@7,condition:11@7,takeoff:30@7,takeoffs_collectio"
@@ -8231,10 +8279,10 @@ _PLAN_QUEUE_EXPECTED = {
         "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
         "ec(condition_uid='10', page_uid='20', area_uid='5', position=[1.0, 2.0"
         "], parent_uid='30', curve=-1, rotation=0.0, is_negative=False, raw_ext"
-        "ras={}, source_bid_uid=None), InsertTakeoffSpec(condition_uid='11', pa"
-        "ge_uid='21', area_uid='0', position=[3.0, 4.0], parent_uid=None, curve"
-        "=-1, rotation=0.0, is_negative=False, raw_extras={}, source_bid_uid=No"
-        "ne)])\n"
+        "ras={}, source_bid_uid=None, keeps_guid=False), InsertTakeoffSpec(cond"
+        "ition_uid='11', page_uid='21', area_uid='0', position=[3.0, 4.0], pare"
+        "nt_uid=None, curve=-1, rotation=0.0, is_negative=False, raw_extras={},"
+        " source_bid_uid=None, keeps_guid=False)])\n"
         "value ['101', '102']\n"
         "record takeoff:101@7 create\n"
         "record takeoff:102@7 create\n"
@@ -8261,7 +8309,7 @@ _PLAN_QUEUE_EXPECTED = {
         "call delete_annotations.execute('C:/jobs/test.mdb', [('a1', 'rect'), ("
         "'a2', 'line')])\n"
         "call delete_takeoffs.execute('C:/jobs/test.mdb', ['30', '31'])\n"
-        "value {'percents': [], 'references': []}\n"
+        "value {'percents': [], 'references': [], 'guids': []}\n"
         "record annotation:line/a2@7 delete\n"
         "record annotation:rect/a1@7 delete\n"
         "record annotations_collection:7@7 update\n"
@@ -8286,7 +8334,7 @@ _PLAN_QUEUE_EXPECTED = {
         "=True\n"
         "verify ('C:/jobs/test.mdb', '7', ('30',), (), ())\n"
         "call delete_takeoffs.execute('C:/jobs/test.mdb', ['30'])\n"
-        "value {'percents': [], 'references': []}\n"
+        "value {'percents': [], 'references': [], 'guids': []}\n"
         "record annotations_collection:7@7 update\n"
         "record takeoff:30@7 delete\n"
         "record takeoffs_collection:7@7 update\n"
@@ -8306,7 +8354,7 @@ _PLAN_QUEUE_EXPECTED = {
         "s_delete id_ok=True hash_ok=True\n"
         "verify ('C:/jobs/test.mdb', '7', (), (('a1', 'rect'),), ())\n"
         "call delete_annotations.execute('C:/jobs/test.mdb', [('a1', 'rect')])\n"
-        "value {'percents': [], 'references': []}\n"
+        "value {'percents': [], 'references': [], 'guids': []}\n"
         "record annotation:rect/a1@7 delete\n"
         "record annotations_collection:7@7 update\n"
         "created=() maps=()\n"
@@ -8554,17 +8602,18 @@ _PLAN_QUEUE_EXPECTED = {
         "'7', takeoff_source_uids=('parent', 'hole'), takeoff_specs=(InsertTake"
         "offSpec(condition_uid='c1', page_uid='p1', area_uid='0', position=[0.0"
         ", 0.0, 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative"
-        "=False, raw_extras={}, source_bid_uid=None), InsertTakeoffSpec(conditi"
-        "on_uid='c1', page_uid='p1', area_uid='0', position=[2.0, 2.0, 4.0, 2.0"
-        "], parent_uid='parent', curve=-1, rotation=0.0, is_negative=True, raw_"
-        "extras={}, source_bid_uid=None)), annotation_source_uids=('namedview/s"
-        "hared', 'rect/shared'), annotation_specs=(InsertAnnotationSpec(page_ui"
-        "d='p1', annotation_type='namedview', position=[0.0, 0.0, 1.0, 1.0], co"
-        "lor='#000000', width=1.0, properties={}, layer_uid='', is_restored=Fal"
-        "se), InsertAnnotationSpec(page_uid='p1', annotation_type='rect', posit"
-        "ion=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, properties={}, l"
-        "ayer_uid='', is_restored=False)), takeoff_external_parent_sources=(), "
-        "removed_takeoff_rows=None, moved_takeoff_uids=())\n"
+        "=False, raw_extras={}, source_bid_uid=None, keeps_guid=False), InsertT"
+        "akeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', position=["
+        "2.0, 2.0, 4.0, 2.0], parent_uid='parent', curve=-1, rotation=0.0, is_n"
+        "egative=True, raw_extras={}, source_bid_uid=None, keeps_guid=False)), "
+        "annotation_source_uids=('namedview/shared', 'rect/shared'), annotation"
+        "_specs=(InsertAnnotationSpec(page_uid='p1', annotation_type='namedview"
+        "', position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, properti"
+        "es={}, layer_uid='', is_restored=False), InsertAnnotationSpec(page_uid"
+        "='p1', annotation_type='rect', position=[1.0, 1.0, 2.0, 2.0], color='#"
+        "000000', width=1.0, properties={}, layer_uid='', is_restored=False)), "
+        "takeoff_external_parent_sources=(), removed_takeoff_rows=None, moved_t"
+        "akeoff_uids=())\n"
         "lease=False\n"
         "outcome committed\n"
         "executed annotations_collection:7@7,condition:c1@7,takeoffs_collection"
@@ -8573,11 +8622,11 @@ _PLAN_QUEUE_EXPECTED = {
         "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
         "ec(condition_uid='c1', page_uid='p1', area_uid='0', position=[0.0, 0.0"
         ", 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative=Fals"
-        "e, raw_extras={}, source_bid_uid=None)])\n"
+        "e, raw_extras={}, source_bid_uid=None, keeps_guid=False)])\n"
         "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
         "ec(condition_uid='c1', page_uid='p1', area_uid='0', position=[2.0, 2.0"
         ", 4.0, 2.0], parent_uid='p-new', curve=-1, rotation=0.0, is_negative=T"
-        "rue, raw_extras={}, source_bid_uid=None)])\n"
+        "rue, raw_extras={}, source_bid_uid=None, keeps_guid=False)])\n"
         "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnota"
         "tionSpec(page_uid='p1', annotation_type='namedview', position=[0.0, 0."
         "0, 1.0, 1.0], color='#000000', width=1.0, properties={}, layer_uid='',"
@@ -8590,7 +8639,8 @@ _PLAN_QUEUE_EXPECTED = {
         ": 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
         "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotati"
         "on_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}"
-        ", 'condition_uids': {}}\n"
+        ", 'condition_uids': {}, 'percents_left_out': 0, 'annotation_layers': {"
+        "}}\n"
         "record annotation:namedview/named-new@7 create\n"
         "record annotation:rect/rect-new@7 create\n"
         "record annotations_collection:7@7 update\n"
@@ -8613,17 +8663,18 @@ _PLAN_QUEUE_EXPECTED = {
         "'7', takeoff_source_uids=('parent', 'hole'), takeoff_specs=(InsertTake"
         "offSpec(condition_uid='c1', page_uid='p1', area_uid='0', position=[0.0"
         ", 0.0, 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative"
-        "=False, raw_extras={}, source_bid_uid=None), InsertTakeoffSpec(conditi"
-        "on_uid='c1', page_uid='p1', area_uid='0', position=[2.0, 2.0, 4.0, 2.0"
-        "], parent_uid='parent', curve=-1, rotation=0.0, is_negative=True, raw_"
-        "extras={}, source_bid_uid=None)), annotation_source_uids=('namedview/s"
-        "hared', 'rect/shared'), annotation_specs=(InsertAnnotationSpec(page_ui"
-        "d='p1', annotation_type='namedview', position=[0.0, 0.0, 1.0, 1.0], co"
-        "lor='#000000', width=1.0, properties={}, layer_uid='', is_restored=Fal"
-        "se), InsertAnnotationSpec(page_uid='p1', annotation_type='rect', posit"
-        "ion=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, properties={}, l"
-        "ayer_uid='', is_restored=False)), takeoff_external_parent_sources=(), "
-        "removed_takeoff_rows=None, moved_takeoff_uids=())\n"
+        "=False, raw_extras={}, source_bid_uid=None, keeps_guid=False), InsertT"
+        "akeoffSpec(condition_uid='c1', page_uid='p1', area_uid='0', position=["
+        "2.0, 2.0, 4.0, 2.0], parent_uid='parent', curve=-1, rotation=0.0, is_n"
+        "egative=True, raw_extras={}, source_bid_uid=None, keeps_guid=False)), "
+        "annotation_source_uids=('namedview/shared', 'rect/shared'), annotation"
+        "_specs=(InsertAnnotationSpec(page_uid='p1', annotation_type='namedview"
+        "', position=[0.0, 0.0, 1.0, 1.0], color='#000000', width=1.0, properti"
+        "es={}, layer_uid='', is_restored=False), InsertAnnotationSpec(page_uid"
+        "='p1', annotation_type='rect', position=[1.0, 1.0, 2.0, 2.0], color='#"
+        "000000', width=1.0, properties={}, layer_uid='', is_restored=False)), "
+        "takeoff_external_parent_sources=(), removed_takeoff_rows=None, moved_t"
+        "akeoff_uids=())\n"
         "lease=False\n"
         "outcome committed\n"
         "executed annotations_collection:7@7,condition:10@7,conditions_collecti"
@@ -8634,11 +8685,11 @@ _PLAN_QUEUE_EXPECTED = {
         "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
         "ec(condition_uid='c9', page_uid='p1', area_uid='0', position=[0.0, 0.0"
         ", 10.0, 0.0], parent_uid='0', curve=-1, rotation=0.0, is_negative=Fals"
-        "e, raw_extras={}, source_bid_uid=None)])\n"
+        "e, raw_extras={}, source_bid_uid=None, keeps_guid=False)])\n"
         "call insert_takeoffs.execute('C:/jobs/test.mdb', '7', [InsertTakeoffSp"
         "ec(condition_uid='c9', page_uid='p1', area_uid='0', position=[2.0, 2.0"
         ", 4.0, 2.0], parent_uid='p-new', curve=-1, rotation=0.0, is_negative=T"
-        "rue, raw_extras={}, source_bid_uid=None)])\n"
+        "rue, raw_extras={}, source_bid_uid=None, keeps_guid=False)])\n"
         "call insert_annotations.execute('C:/jobs/test.mdb', '7', [InsertAnnota"
         "tionSpec(page_uid='p1', annotation_type='namedview', position=[0.0, 0."
         "0, 1.0, 1.0], color='#000000', width=1.0, properties={}, layer_uid='',"
@@ -8651,7 +8702,8 @@ _PLAN_QUEUE_EXPECTED = {
         ": 'h-new'}, namedview_uids={'shared': 'named-new'}))\n"
         "value {'takeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotati"
         "on_uids': {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}"
-        ", 'condition_uids': {'c1': 'c9'}}\n"
+        ", 'condition_uids': {'c1': 'c9'}, 'percents_left_out': 0, 'annotation_"
+        "layers': {}}\n"
         "record annotation:namedview/named-new@7 create\n"
         "record annotation:rect/rect-new@7 create\n"
         "record annotations_collection:7@7 update\n"
@@ -10848,28 +10900,35 @@ _LOCAL_SCENARIO_EXPECTED = {
         "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|failure": (
-        "False | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=1 requests=['bid:7@7'] "
+        "records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|denied": (
-        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=['bid:7@7'] "
+        "records=0 values=[True] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|locked": (
         "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|conflict": (
-        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=0 requests=['bid:7@7'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|unknown": (
-        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "False | calls=1 requests=['bid:7@7'] "
+        "records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|reload_failed": (
-        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=['bid:7@7'] "
+        "records=0 values=[True] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|other_database": (
-        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=['bid:7@7'] "
+        "records=0 values=[True] verify=0 reloads=0 events=[]"
     ),
     "save_bid_selected_page|equivalent_path": (
-        "True | calls=1 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "True | calls=1 requests=['bid:7@7'] "
+        "records=0 values=[True] verify=0 reloads=0 events=[]"
     ),
     "save_cover_sheet|failure": (
         "False | "
@@ -13295,21 +13354,24 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "tokens=() conflict=no authoritative=yes created=() | calls=2 requests="
         "['annotation:line/a2@7,annotation:rect/a1@7,annotations_collection:7@7"
         ",takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7'] records=6 values="
-        "[{'percents': [], 'references': []}] verify=0 reloads=1 events=[]"
+        "[{'percents': [], 'references': [], 'guids': []}] verify=0 reloads=1 e"
+        "vents=[]"
     ),
     "delete_local mixed|other_database": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
         "tative=yes created=() | calls=2 requests=['annotation:line/a2@7,annota"
         "tion:rect/a1@7,annotations_collection:7@7,takeoff:30@7,takeoff:31@7,ta"
         "keoffs_collection:7@7'] records=6 values=[{'percents': [], 'references"
-        "': []}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "': [], 'guids': []}] verify=0 reloads=1 events=['DatabaseRefreshedEven"
+        "t']"
     ),
     "delete_local mixed|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
         "tative=yes created=() | calls=2 requests=['annotation:line/a2@7,annota"
         "tion:rect/a1@7,annotations_collection:7@7,takeoff:30@7,takeoff:31@7,ta"
         "keoffs_collection:7@7'] records=6 values=[{'percents': [], 'references"
-        "': []}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "': [], 'guids': []}] verify=0 reloads=1 events=['DatabaseRefreshedEven"
+        "t']"
     ),
     "delete_local takeoffs only without refresh|failure": (
         "outcome=failed_before_commit message='The takeoff deletion was incompl"
@@ -13339,19 +13401,19 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
         "tative=yes created=() | calls=1 requests=['annotations_collection:7@7,"
         "takeoff:30@7,takeoffs_collection:7@7'] records=3 values=[{'percents': "
-        "[], 'references': []}] verify=0 reloads=0 events=[]"
+        "[], 'references': [], 'guids': []}] verify=0 reloads=0 events=[]"
     ),
     "delete_local takeoffs only without refresh|other_database": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
         "tative=yes created=() | calls=1 requests=['annotations_collection:7@7,"
         "takeoff:30@7,takeoffs_collection:7@7'] records=3 values=[{'percents': "
-        "[], 'references': []}] verify=0 reloads=0 events=[]"
+        "[], 'references': [], 'guids': []}] verify=0 reloads=0 events=[]"
     ),
     "delete_local takeoffs only without refresh|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
         "tative=yes created=() | calls=1 requests=['annotations_collection:7@7,"
         "takeoff:30@7,takeoffs_collection:7@7'] records=3 values=[{'percents': "
-        "[], 'references': []}] verify=0 reloads=0 events=[]"
+        "[], 'references': [], 'guids': []}] verify=0 reloads=0 events=[]"
     ),
     "delete_local annotations only|failure": (
         "outcome=failed_before_commit message='The annotation deletion was inco"
@@ -13380,19 +13442,19 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "ut the local database projection could not be refreshed.' commit=True "
         "tokens=() conflict=no authoritative=yes created=() | calls=1 requests="
         "['annotation:rect/a1@7'] records=2 values=[{'percents': [], 'reference"
-        "s': []}] verify=0 reloads=1 events=[]"
+        "s': [], 'guids': []}] verify=0 reloads=1 events=[]"
     ),
     "delete_local annotations only|other_database": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
         "tative=yes created=() | calls=1 requests=['annotation:rect/a1@7'] reco"
-        "rds=2 values=[{'percents': [], 'references': []}] verify=0 reloads=1 e"
-        "vents=['DatabaseRefreshedEvent']"
+        "rds=2 values=[{'percents': [], 'references': [], 'guids': []}] verify="
+        "0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_local annotations only|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
         "tative=yes created=() | calls=1 requests=['annotation:rect/a1@7'] reco"
-        "rds=2 values=[{'percents': [], 'references': []}] verify=0 reloads=1 e"
-        "vents=['DatabaseRefreshedEvent']"
+        "rds=2 values=[{'percents': [], 'references': [], 'guids': []}] verify="
+        "0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "geometry_local mixed|failure": (
         "outcome=failed_before_commit message='The takeoff position update was "
@@ -13816,7 +13878,8 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "dition:c1@7,takeoffs_collection:7@7'] records=6 values=[{'takeoff_uids"
         "': {'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedvie"
         "w/shared': 'named-new', 'rect/shared': 'rect-new'}, 'condition_uids': "
-        "{}}] verify=0 reloads=1 events=[]"
+        "{}, 'percents_left_out': 0, 'annotation_layers': {}}] verify=0 reloads"
+        "=1 events=[]"
     ),
     "paste_local same bid|other_database": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
@@ -13824,8 +13887,9 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "=4 requests=['annotations_collection:7@7,condition:c1@7,takeoffs_colle"
         "ction:7@7'] records=6 values=[{'takeoff_uids': {'parent': 'p-new', 'ho"
         "le': 'h-new'}, 'annotation_uids': {'namedview/shared': 'named-new', 'r"
-        "ect/shared': 'rect-new'}, 'condition_uids': {}}] verify=0 reloads=1 ev"
-        "ents=['DatabaseRefreshedEvent']"
+        "ect/shared': 'rect-new'}, 'condition_uids': {}, 'percents_left_out': 0"
+        ", 'annotation_layers': {}}] verify=0 reloads=1 events=['DatabaseRefres"
+        "hedEvent']"
     ),
     "paste_local same bid|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
@@ -13833,8 +13897,9 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "=4 requests=['annotations_collection:7@7,condition:c1@7,takeoffs_colle"
         "ction:7@7'] records=6 values=[{'takeoff_uids': {'parent': 'p-new', 'ho"
         "le': 'h-new'}, 'annotation_uids': {'namedview/shared': 'named-new', 'r"
-        "ect/shared': 'rect-new'}, 'condition_uids': {}}] verify=0 reloads=1 ev"
-        "ents=['DatabaseRefreshedEvent']"
+        "ect/shared': 'rect-new'}, 'condition_uids': {}, 'percents_left_out': 0"
+        ", 'annotation_layers': {}}] verify=0 reloads=1 events=['DatabaseRefres"
+        "hedEvent']"
     ),
     "paste_local cross bid|failure": (
         "outcome=failed_before_commit message='The paste did not create every r"
@@ -13869,7 +13934,8 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "ditions_collection:7@7,takeoffs_collection:7@7'] records=8 values=[{'t"
         "akeoff_uids': {'parent': 'p-new', 'hole': 'h-new'}, 'annotation_uids':"
         " {'namedview/shared': 'named-new', 'rect/shared': 'rect-new'}, 'condit"
-        "ion_uids': {'c1': 'c9'}}] verify=0 reloads=1 events=[]"
+        "ion_uids': {'c1': 'c9'}, 'percents_left_out': 0, 'annotation_layers': "
+        "{}}] verify=0 reloads=1 events=[]"
     ),
     "paste_local cross bid|other_database": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
@@ -13877,8 +13943,9 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "=5 requests=['annotations_collection:7@7,conditions_collection:7@7,tak"
         "eoffs_collection:7@7'] records=8 values=[{'takeoff_uids': {'parent': '"
         "p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedview/shared': 'nam"
-        "ed-new', 'rect/shared': 'rect-new'}, 'condition_uids': {'c1': 'c9'}}] "
-        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "ed-new', 'rect/shared': 'rect-new'}, 'condition_uids': {'c1': 'c9'}, '"
+        "percents_left_out': 0, 'annotation_layers': {}}] verify=0 reloads=1 ev"
+        "ents=['DatabaseRefreshedEvent']"
     ),
     "paste_local cross bid|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
@@ -13886,8 +13953,9 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "=5 requests=['annotations_collection:7@7,conditions_collection:7@7,tak"
         "eoffs_collection:7@7'] records=8 values=[{'takeoff_uids': {'parent': '"
         "p-new', 'hole': 'h-new'}, 'annotation_uids': {'namedview/shared': 'nam"
-        "ed-new', 'rect/shared': 'rect-new'}, 'condition_uids': {'c1': 'c9'}}] "
-        "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
+        "ed-new', 'rect/shared': 'rect-new'}, 'condition_uids': {'c1': 'c9'}, '"
+        "percents_left_out': 0, 'annotation_layers': {}}] verify=0 reloads=1 ev"
+        "ents=['DatabaseRefreshedEvent']"
     ),
 }
 _QUEUE_SCENARIO_EXPECTED = {
@@ -15243,6 +15311,16 @@ class ProjectWriteBatchOutcomeTests(unittest.TestCase):
                         (harness.reloads, harness.events.published), ([], [])
                     )
 
+    def test_a_pasted_bid_is_only_reloaded_when_asked(self):
+        for reload in (True, False):
+            with self.subTest(reload=reload):
+                harness = _Harness({"duplicate_bid": "12"}, sql=False)
+                self.assertEqual(
+                    harness.service.duplicate_bid(harness.DATABASE, "7", reload=reload),
+                    "12",
+                )
+                self.assertEqual(harness.reloads, [harness.DATABASE] * reload)
+
 
 class ProjectWritePlanContractTests(unittest.TestCase):
     REFRESH = (
@@ -15747,6 +15825,27 @@ class ProjectWriteBranchContractTests(unittest.TestCase):
             ):
                 build_project_write_service(**{**arguments, name: None})
         build_project_write_service(**arguments)
+
+    def test_a_failed_save_of_the_last_page_ends_quietly_as_not_saved(self):
+        for error in (
+            DatabaseWriteError("refused"),
+            DatabaseCommitError("uncertain"),
+            ReplacedEntryError("replaced"),
+            DatabaseConnectionUnavailableError("no connection"),
+        ):
+            harness = _Harness()
+            with (
+                self.subTest(error=type(error).__name__),
+                patch.object(harness.executor, "execute", side_effect=error),
+                self.assertLogs(harness.service.logger, "WARNING") as logged,
+            ):
+                self.assertIs(
+                    harness.service.save_bid_selected_page(
+                        _Harness.DATABASE, "7", "20"
+                    ),
+                    False,
+                )
+            self.assertIn(type(error).__name__, logged.output[0])
 
     def test_blocked_write_state_comes_from_the_connection_manager_only(self):
         harness = _Harness()
@@ -18870,8 +18969,8 @@ class ClientBidLockRiskTests(unittest.TestCase):
         self.assertEqual(
             executed,
             [
-                ("duplicate_bid", (_Harness.DATABASE, "7")),
-                ("duplicate_bid", (_Harness.DATABASE, "8")),
+                ("duplicate_bid", (_Harness.DATABASE, "7", LeftOutNotes())),
+                ("duplicate_bid", (_Harness.DATABASE, "8", LeftOutNotes())),
             ],
         )
 
@@ -20054,7 +20153,7 @@ class ProjectWritePlanInputSweepTests(unittest.TestCase):
             removed_takeoff_rows=None,
         )
         specs = tuple(self._spec(parent) for parent in parents)
-        mapping = harness.service._insert_pasted_takeoff_hierarchy(
+        mapping, _left_out = harness.service._insert_pasted_takeoff_hierarchy(
             self.DATABASE, payload, specs
         )
         return mapping, batches
@@ -20134,6 +20233,34 @@ class ProjectWritePlanInputSweepTests(unittest.TestCase):
                 ResourceRef("annotation", "namedview/1", 7),
                 ResourceRef("annotation", "namedview/7", 7),
             },
+        )
+
+    def test_a_copied_note_with_the_number_of_a_view_is_not_taken_for_the_view(self):
+        payload = PlanItemsPastePayload(
+            source_bid_uid="7",
+            destination_bid_uid="7",
+            annotation_source_uids=("text/55", "hotlink/9"),
+            annotation_specs=(
+                InsertAnnotationSpec(
+                    annotation_type="text",
+                    page_uid="20",
+                    position=[1.0, 2.0],
+                    color="#000000",
+                    width=1.0,
+                ),
+                InsertAnnotationSpec(
+                    annotation_type="hotlink",
+                    page_uid="20",
+                    position=[1.0, 2.0],
+                    color="#000000",
+                    width=1.0,
+                    properties={"BidPageViewUID": "55"},
+                ),
+            ),
+        )
+        self.assertEqual(
+            ProjectWriteService._plan_paste_named_view_dependencies(payload, 7),
+            {ResourceRef("annotation", "namedview/55", 7)},
         )
 
     @staticmethod
@@ -22130,6 +22257,46 @@ class ConditionFolderRenameResultTests(unittest.TestCase):
         )
         self.assertEqual((result.write_success, result.refresh_failed), (False, False))
 
+    def test_a_rename_names_a_missing_folder_apart_from_other_refusals(self):
+        def missing_row(harness):
+            def execute(request, operation):
+                operation(harness.executor.recorder)
+                return DatabaseMutationResult(
+                    operation_id=request.operation_id,
+                    outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                    failure_reason="no row",
+                )
+
+            harness.executor.execute = execute
+
+        def driver_refusal(harness):
+            harness.executor.execute = Mock(side_effect=DatabaseWriteError("busy"))
+
+        def no_connection(harness):
+            harness.executor.status = MutationOutcomeStatus.FAILED_BEFORE_COMMIT
+
+        for label, arrange, editable, reason in (
+            ("deleted with its bid", missing_row, True, "condition_folder_missing"),
+            ("driver refusal", driver_refusal, True, None),
+            ("no connection", no_connection, True, None),
+            ("not editable", lambda _harness: None, False, None),
+        ):
+            with self.subTest(label):
+                harness = _Harness(
+                    sql=False,
+                    editable=editable,
+                    results={"rename_condition_folder": False},
+                )
+                arrange(harness)
+                result = harness.service.rename_condition_folder_result(
+                    _Harness.DATABASE, "f1", "N"
+                )
+                self.assertEqual(
+                    (result.write_success, result.refresh_failed, harness.reloads),
+                    (False, False, []),
+                )
+                self.assertEqual(result.failure_reason, reason)
+
     def test_a_reloaded_rename_succeeds(self):
         harness = _Harness(sql=False, results={"rename_condition_folder": True})
         harness.service.reload_conditions_and_notify = lambda *_a, **_k: True
@@ -22954,6 +23121,64 @@ class ProjectWriteExistenceDependencyTests(unittest.TestCase):
         self.assertEqual(request.owning_surface, "detached-plan")
         self.assertIs(request.edit_lease_handle, lease)
 
+    def test_a_queued_window_save_hands_over_the_lock_of_its_window(self):
+        changes = {
+            "new": [],
+            "updated": [{"uid": "1", "name": "New"}],
+            "deleted_uids": [],
+        }
+        for name, args in (
+            ("queue_bid_job_status_update", ("7", "2")),
+            (
+                "queue_bid_areas_save",
+                ("7", BidAreaChangeset([], [], ["5"])),
+            ),
+            ("queue_condition_types_save", (changes,)),
+            ("queue_default_layer_insert", ("Roads", 1)),
+            ("queue_default_layers_delete", (["1"],)),
+            ("queue_default_layer_update", ("rename", {"uid": "1", "name": "New"})),
+            ("queue_employees_save", (changes,)),
+            ("queue_pay_classes_save", (changes,)),
+        ):
+            with self.subTest(name):
+                harness = _Harness()
+                save = getattr(harness.service, name)
+                save(harness.DATABASE, *args, lambda _result: None)
+                handle = EditLeaseHandle(
+                    database_id=harness.DATABASE,
+                    draft_id="window",
+                    runtime_generation=1,
+                    operation_id="window",
+                    owning_surface="main-window-dialog",
+                    resources=harness.provider.requests[-1][0].resources,
+                )
+                save(
+                    harness.DATABASE,
+                    *args,
+                    lambda _result: None,
+                    edit_lease_handle=handle,
+                )
+                request = harness.provider.requests[-1][0]
+                self.assertIs(request.edit_lease_handle, handle)
+                self.assertEqual(request.owning_surface, "main-window-dialog")
+
+    def test_the_cleanup_of_a_cancelled_placement_names_its_page_and_condition(self):
+        harness = _Harness()
+        condition = ResourceRef("condition", "101", 7)
+        harness.service.queue_cancelled_placement_cleanup_delete(
+            harness.DATABASE,
+            "7",
+            ["30"],
+            lambda _result: None,
+            page_uids=("20",),
+            dependency_resources=(condition,),
+        )
+        request, execute, _callback = harness.provider.requests[-1]
+        self.assertEqual(request.page_uid, "20")
+        self.assertIn(condition, request.dependency_resources)
+        self.assertIn(ResourceRef("page", "20", 7), request.dependency_resources)
+        self.assertEqual(execute().authoritative_result.affected_page_uids, ("20",))
+
 
 class ProjectWritePlacerLockTests(unittest.TestCase):
     """Phase E (2026-12-21): a placement and a paste (an annotation insert, a
@@ -23282,9 +23507,9 @@ class ProjectWriteWaitingChangeReplayTests(unittest.TestCase):
         ]
 
     @staticmethod
-    def _notice(*, unsaved_change):
+    def _notice(*, unsaved_change, reason=""):
         return {
-            "message": NOT_SENT_AFTER_RESTART.format(kinds="delete"),
+            "message": NOT_SENT_AFTER_RESTART.format(kinds="delete") + reason,
             "unsaved_change": unsaved_change,
         }
 
@@ -23297,9 +23522,12 @@ class ProjectWriteWaitingChangeReplayTests(unittest.TestCase):
         }
         for status in MutationOutcomeStatus:
             with self.subTest(status=status.value):
+                cancelled = status == MutationOutcomeStatus.CANCELLED_BEFORE_START
+                notice = self._notice(
+                    unsaved_change=True, reason=" refused" if cancelled else ""
+                )
                 self.assertEqual(
-                    self._told(status),
-                    [self._notice(unsaved_change=True)] if status in refused else [],
+                    self._told(status), [notice] if status in refused else []
                 )
 
     def test_a_replay_the_person_cancelled_or_the_close_told_says_nothing(self):
@@ -23367,6 +23595,43 @@ class ProjectWriteRaisedWriteErrorTests(unittest.TestCase):
                         self.assertTrue(
                             logs.records[0].getMessage().startswith("Failed to ")
                         )
+
+    def test_a_refusal_before_the_commit_keeps_its_reason(self):
+        reason = "Bids has no row for UID 7."
+        for method, args in (
+            ("rename_project", ("3", "New")),
+            ("move_bids", (["8"], "4", "3")),
+            ("update_bid_job_status_result", ("7", "2")),
+        ):
+            with self.subTest(method=method):
+                harness = _Harness(sql=False)
+                refused = DatabaseMutationResult(
+                    operation_id="8f7c1a52-6f0e-4c1b-9a51-0d5f7f0f3a11",
+                    outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                    failure_reason=reason,
+                )
+                with patch.object(harness.executor, "execute", return_value=refused):
+                    result = self._run(harness, method, args)
+                self.assertEqual(result, WriteReloadResult(failure_reason=reason))
+                self.assertEqual((harness.calls, harness.reloads), ([], []))
+
+    def test_an_uncertain_commit_of_a_tree_command_reaches_its_caller(self):
+        for method, args in (
+            ("rename_project", ("3", "New")),
+            ("move_bids", (["8"], "4", "3")),
+            ("update_bid_job_status_result", ("7", "2")),
+        ):
+            with self.subTest(method=method):
+                harness = _Harness(sql=False)
+                error = DatabaseCommitError("commit answer lost")
+                with (
+                    patch.object(harness.executor, "execute", side_effect=error),
+                    self.assertNoLogs("test.project_write_harness", "ERROR"),
+                    self.assertRaises(DatabaseCommitError) as raised,
+                ):
+                    self._run(harness, method, args)
+                self.assertIs(raised.exception, error)
+                self.assertEqual(harness.reloads, [])
 
     def test_an_interrupt_is_not_turned_into_a_failed_result(self):
         for use_case, method, args, _value in self.COMMANDS:
@@ -23844,7 +24109,9 @@ class SettingComparisonTests(unittest.TestCase):
                 for item in guards.captured_versions
             }
         )
-        self.assertEqual(resources, self.PAGES)
+        self.assertEqual(
+            resources, tuple(item.resource for item in guards.captured_versions)
+        )
         self.assertTrue(guards.checks_only_captured)
         answer = self.answers.pop(0)
         if answer == "rolled back":
@@ -24004,7 +24271,17 @@ class SettingComparisonTests(unittest.TestCase):
         self.assertEqual(
             result.message, WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER
         )
-        self.assertEqual(saved, [])
+        self.assertEqual((saved, self.write.left_out), ([], set()))
+
+    def test_a_write_rolled_back_without_the_changed_item_leaves_nothing_out(self):
+        self.answers, self.states = [self.conflict(1), "rolled back"], [self.state(3)]
+        self.stored["21"]["invert"] = True
+        result, saved = self.send(leaves_out=True)
+        self.assertEqual(
+            result.outcome_status, MutationOutcomeStatus.FAILED_BEFORE_COMMIT
+        )
+        self.assertEqual(saved, [self.PAGES[:1]])
+        self.assertEqual(self.write.left_out, set())
 
     def test_a_deleted_page_or_one_without_a_version_is_never_sent(self):
         for name in ("deleted", "missing"):
@@ -24091,7 +24368,17 @@ class SettingComparisonTests(unittest.TestCase):
                     SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY,
                 )
                 self.assertEqual(list(self.write.locked), [self.PAGES[1]])
+                self.assertEqual(self.write.left_out, {self.PAGES[0]})
                 self.assertEqual((saved, self.answers), ([], []))
+        self.stored["20"]["invert"] = False
+        self.stored["21"]["invert"] = True
+        self.answers = [self.held(0), self.conflict(1), None]
+        self.states = [self.state(3)]
+        result, saved = self.send(leaves_out=True)
+        self.assertEqual(result.conflict.resource, self.PAGES[1])
+        self.assertEqual(
+            (self.write.left_out, saved, self.answers), ({self.PAGES[1]}, [], [])
+        )
 
     def test_a_lock_on_anything_but_a_waiting_item_refuses_the_whole_write(self):
         bid = ResourceRef("layers_collection", "7", 7)
@@ -24110,7 +24397,7 @@ class SettingComparisonTests(unittest.TestCase):
         self.answers, self.states = [None], [self.state(1)]
         result = self.service._send_settings(self.write)
         self.assertEqual(result.authoritative_result.left_out_resources, ())
-        self.assertEqual(self.write.locked, {})
+        self.assertEqual((self.write.locked, self.write.left_out), ({}, set()))
 
     def test_an_edit_made_while_a_write_is_compared_is_compared_too(self):
         later = []
@@ -24129,7 +24416,10 @@ class SettingComparisonTests(unittest.TestCase):
         result, saved = self.send()
         self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
         self.answers, self.states = [None], [self.state(9)]
-        result = self.service._send_settings(replace(self.write, bases=tuple(later)))
+        request = replace(self.write.request, resources=self.PAGES[:1])
+        result = self.service._send_settings(
+            replace(self.write, request=request, bases=tuple(later))
+        )
         self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
         self.assertEqual(result.conflict.resource, self.PAGES[0])
         self.assertEqual(saved, [self.PAGES])
@@ -24141,11 +24431,13 @@ class SettingComparisonTests(unittest.TestCase):
         result, saved = self.send(leaves_out=True)
         self.assertEqual(result.conflict.resource, self.PAGES[0])
         self.assertEqual(saved, [])
+        self.assertEqual(self.write.left_out, set(self.PAGES))
         self.answers = [self.conflict()]
         self.states = [self.state(3, deleted=self.PAGES)]
         result, saved = self.send(leaves_out=True)
         self.assertEqual(result.conflict.resource, self.PAGES[0])
         self.assertEqual((saved, self.answers), ([], []))
+        self.assertEqual(self.write.left_out, set(self.PAGES))
 
     def test_a_write_found_committed_by_an_earlier_try_leaves_nothing_out(self):
         self.answers = [
@@ -24673,6 +24965,25 @@ class QueuedSettingWriteTests(_ShownSettingsFixture):
                 self.queued[-1][1]()
                 self.assertIs(writes[-1].bases, bases)
 
+    def test_a_deferred_page_or_layer_setting_uses_the_bases_of_its_click(self):
+        self.service._bid_write_guard = SimpleNamespace(
+            blocks_active_locked_bid_write=lambda *_args: False
+        )
+        writes = []
+        self.service._send_settings = writes.append
+        for kind, uid, page, values in (
+            ("all_layers_show", "2", "7", [True, ["1", "2"]]),
+            ("invert", "20", "20", [False]),
+        ):
+            with self.subTest(kind):
+                bases = self.service.capture_setting_bases("sql-db", "7", kind, (uid,))
+                self.service.queue_page_setting_if_sql(
+                    "sql-db", page, kind, values, bases=bases
+                )
+                self.queued[-1][1]()
+                self.assertIs(writes[-1].bases, bases)
+                self.assertTrue(self.queued[-1][0].compares_settings)
+
     def test_only_an_overlay_position_carries_the_page_scale(self):
         rect = [2.0, 3.0, 4.0, 5.0]
         for kind, update, expected in (
@@ -24689,14 +25000,117 @@ class QueuedSettingWriteTests(_ShownSettingsFixture):
                 self.service.queue_page_settings("sql-db", "7", kind, [update], None)
                 self.assertEqual(self.queued[-1][0].payload.page_scales, expected)
 
-    def test_a_page_write_never_saves_only_some_of_its_pages(self):
+    def send_pages(self, *uids, results=None):
         writes = []
-        self.service._send_settings = writes.append
-        self.service.queue_page_settings(
-            "sql-db", "7", "invert", [["20", False], ["21", False]], None
+        with patch.object(self.service, "_send_settings", writes.append):
+            self.service.queue_page_settings(
+                "sql-db",
+                "7",
+                "scale",
+                [[uid, 1.0, 24.0] for uid in uids],
+                (results if results is not None else []).append,
+            )
+            self.queued[-1][1]()
+        return writes[0]
+
+    def test_only_a_write_of_several_pages_may_leave_pages_out(self):
+        self.assertFalse(self.send_pages("20").leaves_out_changed)
+        self.assertTrue(self.send_pages("20", "21").leaves_out_changed)
+
+    def test_a_page_left_out_is_neither_written_nor_recorded_nor_refreshed(self):
+        first, second = (ResourceRef("page", uid, 7) for uid in ("20", "21"))
+        self.service._save_page_scale = _SequenceUseCase(True)
+        recorded = []
+        write = self.send_pages("20", "21")
+        write.save(
+            SimpleNamespace(
+                record=lambda resource, *_args, **_options: recorded.append(resource)
+            ),
+            (second,),
         )
-        self.queued[-1][1]()
-        self.assertFalse(writes[0].leaves_out_changed)
+        self.assertEqual(
+            self.service._save_page_scale.calls, [("sql-db", "21", 1.0, 24.0)]
+        )
+        self.assertEqual(recorded, [second])
+        self.assertEqual(
+            write.authoritative_result((first,)),
+            AuthoritativeMutationResult(
+                updated_resources=(second,),
+                affected_page_uids=("21",),
+                affected_families=("pages",),
+                left_out_resources=(first,),
+            ),
+        )
+
+    def test_held_pages_are_named_in_one_notice(self):
+        one, several, unnamed = (
+            'The page "{}" was not changed because another user is editing it.',
+            "These pages were not changed because another user is editing them: {}.",
+            "Some pages were not changed because another user is editing them.",
+        )
+        for uids, names, expected in (
+            (("21",), {"20": "A-1", "21": "A-2"}, one.format("A-2")),
+            (("20", "21"), {"20": "A-1", "21": "A-2"}, several.format("A-1, A-2")),
+            (("21",), {"20": "A-1", "21": ""}, unnamed),
+        ):
+            with self.subTest(uids=uids, names=names):
+                self.published.clear()
+                self.service._project_data.get_all_pages = lambda names=names: [
+                    SimpleNamespace(uid=uid, name=name) for uid, name in names.items()
+                ]
+                write = self.send_pages("20", "21")
+                held = tuple(ResourceRef("page", uid, 7) for uid in uids)
+                write.locked.update(dict.fromkeys(held, "held"))
+                with self.assertLogs(self.service.logger, "INFO") as logs:
+                    self.answer(MutationOutcomeStatus.COMMITTED, held)
+                self.assertEqual(
+                    self.published,
+                    [
+                        (
+                            AppEvents.LOCK_REFUSAL_NOTICE,
+                            {"message": expected, "unsaved_change": True},
+                        )
+                    ],
+                )
+                [entry] = logs.output
+                self.assertIn("Pages were left out", entry)
+                self.assertIn(", ".join(uids), entry)
+                self.assertNotIn("A-", entry)
+
+    def test_pages_left_out_are_reported_when_the_answer_no_longer_names_them(self):
+        first, second = (ResourceRef("page", uid, 7) for uid in ("20", "21"))
+        for status, conflict, reported in (
+            (MutationOutcomeStatus.COMMITTED, None, ["21"]),
+            (
+                MutationOutcomeStatus.CONFLICT,
+                SynchronizationConflict("sql-db", first, "changed"),
+                ["21"],
+            ),
+            (MutationOutcomeStatus.REJECTED, None, []),
+        ):
+            with self.subTest(status):
+                self.published.clear()
+                results = []
+                write = self.send_pages("20", "21", results=results)
+                write.left_out.add(second)
+                if conflict is not None:
+                    write.left_out.add(first)
+                committed = status == MutationOutcomeStatus.COMMITTED
+                self.answer(status, () if committed else None, conflict)
+                self.assertEqual(
+                    [
+                        (event, values["resource_id"], "dependency" in values)
+                        for event, values in self.published
+                    ],
+                    [
+                        (AppEvents.SYNCHRONIZATION_CONFLICT, uid, False)
+                        for uid in reported
+                    ],
+                )
+                if committed:
+                    self.assertEqual(
+                        results[0].authoritative_result.left_out_resources, (second,)
+                    )
 
     def test_a_replayed_write_checks_the_versions_it_was_stored_with(self):
         operation_id = str(uuid.uuid4())
@@ -25310,3 +25724,151 @@ class RefusedBooleanEditTests(unittest.TestCase):
             harness.executor.execute = Mock(side_effect=failed)
             with self.subTest(edit=index), self.assertRaises(DatabaseCommitError):
                 edit(harness.service, harness.DATABASE)
+
+
+class NotesLeftOutOfADuplicatedBidTests(unittest.TestCase):
+    @staticmethod
+    def _leaving_out(*counts):
+        remaining = list(counts)
+
+        def duplicate(_database, bid_uid, left_out_notes):
+            left_out_notes.count += remaining.pop(0)
+            return f"1{bid_uid}"
+
+        return {"duplicate_bid": duplicate}
+
+    def test_a_duplicate_reports_the_notes_it_left_out(self):
+        for count in (0, 2):
+            for reload in (True, False):
+                with self.subTest(count=count, reload=reload):
+                    harness = _Harness(self._leaving_out(count))
+                    result = harness.service.duplicate_bid_result(
+                        harness.DATABASE, "7", reload=reload
+                    )
+                    self.assertEqual(
+                        (result.value, result.notes_left_out), ("17", count)
+                    )
+
+    def test_a_queued_duplicate_reports_the_notes_of_all_its_copies(self):
+        harness = _Harness(self._leaving_out(1, 2))
+        harness.service.queue_bids_duplicate(
+            harness.DATABASE, ["7", "8"], "4", lambda _result: None
+        )
+        _queued, execute, _callback = harness.provider.requests[-1]
+        execution = execute()
+        self.assertIs(execution.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(execution.authoritative_result.notes_left_out, 3)
+        self.assertEqual(
+            execution.authoritative_result.created_resource_ids, ("17", "18")
+        )
+
+    def test_a_duplicate_whose_save_answer_was_lost_still_counts_its_left_out_notes(
+        self,
+    ):
+        harness = _Harness(self._leaving_out(1, 2))
+        harness.service.queue_bids_duplicate(
+            harness.DATABASE, ["7", "8"], "4", lambda _result: None
+        )
+        request, execute, _callback = harness.provider.requests[-1]
+        execute()
+        stored = json.loads(
+            _B1SqlProjectWriter._serialize_operation_result(harness.executor.values[-1])
+        )
+
+        def recovered(payload):
+            return SqlCollaborationCoordinator._recovered_authoritative_result(
+                request,
+                DurableOperationResult(
+                    database_id=request.database_id,
+                    operation_id=request.operation_id,
+                    found=True,
+                    mutation_type=request.mutation_type.value,
+                    request_hash=request.request_hash,
+                    result_format_version=1,
+                    result_payload=json.dumps(payload),
+                ),
+            )
+
+        result = recovered(stored)
+        self.assertEqual(result.notes_left_out, 3)
+        self.assertEqual(result.created_resource_ids, ("17", "18"))
+        older = recovered({**stored, "value": ["17", "18"]})
+        self.assertEqual(older.notes_left_out, 0)
+        self.assertEqual(older.created_resource_ids, ("17", "18"))
+        for damaged in (
+            {"notes_left_out": "3"},
+            {"copied_bid_uids": True},
+            {"copied_bid_uids": {}},
+            {"copied_bid_uids": "17"},
+        ):
+            with self.subTest(damaged=damaged):
+                value = {**stored["value"], **damaged}
+                self.assertIsNone(recovered({**stored, "value": value}))
+
+    def test_the_count_of_the_writer_reaches_both_kinds_of_duplicate(self):
+        harness = _Harness()
+        harness.service._duplicate_bid = DuplicateBidUseCase(
+            SimpleNamespace(**self._leaving_out(2, 3))
+        )
+        result = harness.service.duplicate_bid_result(
+            harness.DATABASE, "7", reload=False
+        )
+        self.assertEqual((result.value, result.notes_left_out), ("17", 2))
+        harness.service.queue_bids_duplicate(
+            harness.DATABASE, ["8"], "4", lambda _result: None
+        )
+        _queued, execute, _callback = harness.provider.requests[-1]
+        self.assertEqual(execute().authoritative_result.notes_left_out, 3)
+
+    def test_a_queued_duplicate_that_runs_again_counts_its_notes_once(self):
+        harness = _Harness(self._leaving_out(1, 2, 1, 2))
+        harness.service.queue_bids_duplicate(
+            harness.DATABASE, ["7", "8"], "4", lambda _result: None
+        )
+        _queued, execute, _callback = harness.provider.requests[-1]
+        execute()
+        self.assertEqual(execute().authoritative_result.notes_left_out, 3)
+
+
+class ReplacedEntryTests(unittest.TestCase):
+    def test_a_refusal_for_a_replaced_entry_is_not_answered_as_not_saved(self):
+        for index, create in enumerate(
+            (
+                lambda s, d: s.create_project_result(d, "New"),
+                lambda s, d: s.create_bid_result(d, "3", {}),
+                lambda s, d: s.update_bid_job_status_result(d, "7", "2"),
+            )
+        ):
+            harness = _Harness(sql=False)
+            harness.executor.execute = Mock(side_effect=ReplacedEntryError("replaced"))
+            with self.subTest(create=index), self.assertRaises(ReplacedEntryError):
+                create(harness.service, harness.DATABASE)
+
+    def test_every_save_names_the_bid_and_project_the_list_shows(self):
+        bid, project = KnownEntry("bid", "7", "House"), KnownEntry("project", "3", "N")
+        for save, expected in (
+            (lambda s, d: s.create_bid_result(d, "3", {}), (project,)),
+            (lambda s, d: s.create_bid_result(d, None, {}), ()),
+            (lambda s, d: s.rename_project(d, "3", "New"), (project,)),
+            (
+                lambda s, d: s.duplicate_bid_result(d, "7", next_project_uid="3"),
+                (bid, project),
+            ),
+            (lambda s, d: s.save_bid_selected_page(d, "7", "20"), (bid,)),
+            (lambda s, d: s.save_page_view_state(d, "20", 1, 2, 3), (bid,)),
+        ):
+            harness = _Harness(sql=False)
+            data = harness.service._project_data
+            data.listed_names = {("bid", "7"): "House", ("project", "3"): "N"}
+            with (
+                self.subTest(expected=expected),
+                patch.object(
+                    data,
+                    "find_owning_bid_uid_for_page",
+                    lambda _database, _page: "7",
+                    create=True,
+                ),
+            ):
+                save(harness.service, harness.DATABASE)
+                (request,) = harness.executor.requests
+                self.assertEqual(request.known_entries, expected)

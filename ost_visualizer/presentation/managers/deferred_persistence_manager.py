@@ -11,9 +11,10 @@ from ...application.dtos.collaboration_dtos import (
     ResourceRef,
 )
 from ...application.interfaces.i_database_mutation_executor import (
-    DatabaseCommitError,
+    ReplacedEntryError,
+    SaveNeedsReloadError,
 )
-from ...shared.texts import UNCERTAIN_SAVE_LOG_THE_COMMIT_OF_A_CHANGE_FAILED
+from ..utils.uncertain_save import log_unfinished_save, recovering_from
 
 _MIN_RESOURCE_KEY_LENGTH = 3
 _KEY_BID_INDEX = 2
@@ -132,10 +133,11 @@ class DeferredPersistenceManager(QtCore.QObject):
         self._unloading_files: set[str] = set()
         self._lost_settings = 0
         self._uncertain_settings = 0
+        self._replaced_refusals = 0
         self._refused_before_close = 0
         self._ended_waits: Counter[str] = Counter()
         self._after_hold: dict[str, Callable[[], None]] = {}
-        self._uncertain_files: list[str] = []
+        self._uncertain_files: dict[str, SaveNeedsReloadError] = {}
 
     @property
     def pending_count(self) -> int:
@@ -1394,6 +1396,9 @@ class DeferredPersistenceManager(QtCore.QObject):
     def lost_settings(self) -> int:
         return self._lost_settings
 
+    def replaced_refusals(self) -> int:
+        return self._replaced_refusals
+
     def _refused_settings(self) -> int:
         return self._lost_settings - self._uncertain_settings
 
@@ -1562,7 +1567,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             return True
         try:
             success = bool(item.write_fn())
-        except DatabaseCommitError as error:
+        except SaveNeedsReloadError as error:
             self._drop_uncertain_save(item, error)
             return True
         except Exception:
@@ -1592,23 +1597,22 @@ class DeferredPersistenceManager(QtCore.QObject):
         return success
 
     def _drop_uncertain_save(
-        self, item: DeferredPersistenceItem, error: DatabaseCommitError
+        self, item: DeferredPersistenceItem, error: SaveNeedsReloadError
     ) -> None:
-        self._logger.warning(
-            UNCERTAIN_SAVE_LOG_THE_COMMIT_OF_A_CHANGE_FAILED.format(error=error)
-        )
+        log_unfinished_save(self._logger, error)
         self._lost_settings += 1
         self._uncertain_settings += 1
         self._discard_terminal_visual_state(item.key)
         item.end.settle(False)
         db_path = str(item.key[1])
-        if db_path not in self._uncertain_files:
-            self._uncertain_files.append(db_path)
+        self._uncertain_files.setdefault(db_path, error)
 
     def _tell_uncertain_saves(self) -> None:
-        uncertain, self._uncertain_files = self._uncertain_files, []
-        for db_path in uncertain:
-            self.save_uncertain.emit(db_path)
+        uncertain, self._uncertain_files = self._uncertain_files, {}
+        for db_path, error in uncertain.items():
+            self._replaced_refusals += isinstance(error, ReplacedEntryError)
+            with recovering_from(error):
+                self.save_uncertain.emit(db_path)
 
     @staticmethod
     def _is_non_retryable_ui_state(item: DeferredPersistenceItem) -> bool:

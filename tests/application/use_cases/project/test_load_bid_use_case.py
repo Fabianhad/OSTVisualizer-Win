@@ -68,6 +68,7 @@ class LoadBidUseCaseTests(unittest.TestCase):
             return loaded_pages.update(pages)
 
         model = SimpleNamespace(
+            current_bid_ref=None,
             find_bid_info=lambda _bid_ref: None,
             set_pages=set_pages,
             set_annotations=lambda _annotations: None,
@@ -119,6 +120,7 @@ class LoadBidUseCaseTests(unittest.TestCase):
                 calls.append(("tokens", file_path, bid_uid))
 
         model = SimpleNamespace(
+            current_bid_ref=None,
             find_bid_info=lambda _bid_ref: None,
             set_pages=lambda _pages: None,
             set_annotations=lambda _annotations: None,
@@ -235,6 +237,7 @@ class LoadBidUseCaseTests(unittest.TestCase):
 
         tokens = Tokens()
         model = SimpleNamespace(
+            current_bid_ref=None,
             find_bid_info=lambda _bid_ref: None,
             set_pages=lambda _pages: events.append(("pages",)),
             set_annotations=lambda _annotations: None,
@@ -302,6 +305,7 @@ class LoadBidUseCaseTests(unittest.TestCase):
                 calls.append(("delete-content", database_id, bid_uid, page_uids))
 
         model = SimpleNamespace(
+            current_bid_ref=None,
             find_bid_info=lambda _bid_ref: None,
             set_pages=lambda _pages: None,
             set_annotations=lambda _annotations: None,
@@ -344,6 +348,7 @@ class LoadBidUseCaseTests(unittest.TestCase):
                 calls.append(("delete-content", args))
 
         model = SimpleNamespace(
+            current_bid_ref=None,
             find_bid_info=lambda _bid_ref: None,
             set_pages=lambda _pages: None,
             set_annotations=lambda _annotations: None,
@@ -382,6 +387,7 @@ class LoadBidUseCaseTests(unittest.TestCase):
     def test_layer_visibility_maps_are_rebuilt_from_loaded_layers(self):
         projected_layers = []
         model = SimpleNamespace(
+            current_bid_ref=None,
             find_bid_info=lambda _bid_ref: None,
             set_pages=lambda _pages: None,
             set_annotations=lambda _annotations: None,
@@ -439,6 +445,7 @@ class LoadBidUseCaseTests(unittest.TestCase):
             return loaded.update(pages)
 
         model = SimpleNamespace(
+            current_bid_ref=None,
             find_bid_info=lambda _bid_ref: None,
             set_pages=set_pages,
             set_annotations=lambda _annotations: None,
@@ -673,6 +680,7 @@ class ConditionUomConsistencyTests(unittest.TestCase):
         condition = _uom_support__condition()
         bid_info = HierarchyBidInfo(uid="42", name="Metric", measure_base=1)
         model = SimpleNamespace(
+            current_bid_ref=None,
             find_bid_info=lambda _bid_ref: bid_info,
             set_pages=lambda _pages: None,
             set_annotations=lambda _annotations: None,
@@ -705,6 +713,7 @@ class ConditionUomConsistencyTests(unittest.TestCase):
 
     def _apply_conditions(self, bid_info, conditions):
         model = SimpleNamespace(
+            current_bid_ref=None,
             find_bid_info=lambda _bid_ref: bid_info,
             set_pages=lambda _pages: None,
             set_annotations=lambda _annotations: None,

@@ -11,9 +11,16 @@ from ost_visualizer.application.services.export_service import (
 )
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.domain.services.coordinate_transformation_service import (
+    OSTCoordinateSystem,
+)
+from ost_visualizer.domain.services.takeoff_service_impl import TakeoffDomainService
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
 from ost_visualizer.presentation.visualization.exporters import ost_dxf
 from ost_visualizer.presentation.visualization.exporters.dxf_exporter import DXFExporter
+from ost_visualizer.presentation.visualization.services.color_service import (
+    ColorService,
+)
 from ost_visualizer.shared.texts import (
     EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
     EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
@@ -180,6 +187,100 @@ class DXFExporterReadOnlyTargetTests(unittest.TestCase):
                 reason=FILE_ERROR_REASONS_MESSAGE_ACCESS_TO_THE_FILE_WAS_DENIED
             ),
         )
+
+
+class DXFExporterLayerNameTests(unittest.TestCase):
+    def _layer_names(self, *conditions):
+        exporter = DXFExporter(
+            OSTCoordinateSystem(), ColorService(), TakeoffDomainService()
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.dxf"
+            self.assertTrue(
+                exporter.export(
+                    {condition.uid: condition for condition in conditions},
+                    [
+                        Takeoff(condition.uid, condition.uid, position=[0.0, 0.0])
+                        for condition in conditions
+                    ],
+                    str(path),
+                    inactive_object_color="#123456",
+                )
+            )
+            lines = path.read_text(encoding="utf-8").splitlines()
+        pairs = list(zip(lines[::2], lines[1::2], strict=True))
+        tables = pairs.index(("  2", "LAYER"))
+        table_end = pairs.index(("  0", "ENDTAB"), tables)
+        entities = pairs.index(("  2", "ENTITIES"))
+        listed = [
+            value for code, value in pairs[tables + 1 : table_end] if code == "  2"
+        ]
+        used = [value for code, value in pairs[entities:] if code == "  8"]
+        self.assertEqual(listed[0], "0")
+        self.assertEqual(listed[1:], list(dict.fromkeys(used)))
+        return listed[1:]
+
+    @staticmethod
+    def _condition(uid, name, cdn_type="Walls"):
+        return Condition(
+            uid=uid,
+            name=name,
+            cdn_type_name=cdn_type,
+            condition_type=Condition.TYPE_COUNT,
+            width=2.0,
+            depth=2.0,
+            height=10.0,
+        )
+
+    def test_every_character_autocad_refuses_becomes_an_underscore(self):
+        for mark in '<>/\\":;?*|,=`':
+            with self.subTest(mark=mark):
+                self.assertEqual(
+                    self._layer_names(
+                        self._condition("7", f"A{mark}B", f"T{mark}{mark}")
+                    ),
+                    ["T___A_B_7"],
+                )
+
+    def test_a_name_over_255_characters_is_shortened_before_its_id(self):
+        for length, expected in (
+            (247, "Walls_" + "W" * 247 + "_7"),
+            (248, "Walls_" + "W" * 247 + "_7"),
+            (300, "Walls_" + "W" * 247 + "_7"),
+        ):
+            with self.subTest(length=length):
+                self.assertEqual(
+                    self._layer_names(self._condition("7", "W" * length)), [expected]
+                )
+
+    def test_long_names_stay_different_by_their_whole_id(self):
+        start = "Walls_" + "W" * 240
+        self.assertEqual(
+            self._layer_names(
+                *(self._condition(uid, "W" * 300) for uid in ("12345678", "12345679"))
+            ),
+            [f"{start}_12345678", f"{start}_12345679"],
+        )
+
+    def test_names_that_become_equal_are_numbered(self):
+        start = "Walls_" + "W" * 240 + "_12345678"
+        for names, expected in (
+            (
+                ("H=1", "H`1", "h_1"),
+                [
+                    "Walls_H_1_12345678",
+                    "Walls_H_1_12345678_2",
+                    "Walls_h_1_12345678_3",
+                ],
+            ),
+            (("W" * 300, "W" * 301), [start, start[:253] + "_2"]),
+        ):
+            with self.subTest(names=names):
+                conditions = [
+                    self._condition(f"12345678{number}", name)
+                    for number, name in enumerate(names)
+                ]
+                self.assertEqual(self._layer_names(*conditions), expected)
 
 
 class DXFExporterPathTests(unittest.TestCase):

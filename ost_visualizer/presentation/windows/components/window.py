@@ -89,6 +89,7 @@ from ...services.selection_commands import (
     InsertAnnotationsCommand,
     PasteAnnotationsCommand,
 )
+from ...services.takeoff_links import items_with_links
 from ...services.undo_redo_service import (
     AnnotationHistoryTarget,
     HistoryStepRefusedError,
@@ -2905,6 +2906,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         page_uids = tuple(
             dict.fromkeys(spec.page_uid for spec in payload.annotation_specs)
         )
+        annotation_writes = self._annotation_write_coordinator
 
         def delete_submit(done):
             keys = history.target_keys()
@@ -2931,6 +2933,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                     history.rebind(
                         [uid_map[source] for source in payload.annotation_source_uids]
                     )
+                    annotation_writes.tell_restore_changes(result.authoritative_result)
                 done(result)
 
             self._project_write_svc.queue_plan_items_paste(
@@ -3377,7 +3380,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
     def _insert_saved_annotations(self, bid_ref, annotations: list) -> list:
         return self._annotation_write_coordinator.insert_saved_annotations(
             bid_ref,
-            annotations,
+            items_with_links(annotations, lambda _uid: None),
             execute_paste=self._project_write_svc.execute_plan_items_paste_local,
         )
 

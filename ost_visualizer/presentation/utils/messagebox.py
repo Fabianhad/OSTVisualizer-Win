@@ -90,13 +90,16 @@ def _log_shown_text(
     logger: logging.Logger | None,
     depth: int,
     note: str = "",
+    context_only: bool = False,
 ) -> logging.Logger:
     target = _caller_logger(logger, depth)
     shown = message
     if exc is not None and str(exc).strip() and str(exc).strip() in message:
         shown = MESSAGEBOX_LOG_THE_EXCEPTION_TEXT_BELOW
     text = f"{title}: {shown}"
-    if context:
+    if context_only:
+        text, exc = context, None
+    elif context:
         text = f"{context} [shown: {text}]"
     text += note
     exc_info = (type(exc), exc, exc.__traceback__) if exc is not None else None
@@ -126,6 +129,7 @@ def _report(
     exc: BaseException | None,
     context: str | None,
     logger: logging.Logger | None,
+    context_only: bool = False,
 ) -> QtWidgets.QMessageBox | None:
     shutting_down = application_shutting_down()
     if exc is not None:
@@ -139,6 +143,7 @@ def _report(
         logger,
         3,
         _NOT_SHOWN_NOTE if shutting_down else "",
+        context_only,
     )
     if shutting_down:
         return None
@@ -182,6 +187,7 @@ def show_error(
     *,
     context: str | None = None,
     logger: logging.Logger | None = None,
+    context_only: bool = False,
 ) -> None:
     _report(
         logging.ERROR,
@@ -192,6 +198,7 @@ def show_error(
         exc,
         context,
         logger,
+        context_only,
     )
 
 
@@ -205,6 +212,7 @@ def show_warning(
     logger: logging.Logger | None = None,
     validation: bool = False,
     modal: bool = True,
+    context_only: bool = False,
 ) -> QtWidgets.QMessageBox | None:
     return _report(
         logging.INFO if validation else logging.WARNING,
@@ -215,6 +223,7 @@ def show_warning(
         exc,
         context,
         logger,
+        context_only,
     )
 
 

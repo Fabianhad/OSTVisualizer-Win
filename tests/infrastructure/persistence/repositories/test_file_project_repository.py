@@ -382,7 +382,11 @@ class LoadedDatabaseTests(unittest.TestCase):
                 self.assertLogs(self.repository.logger, "ERROR") as logs,
             ):
                 self.assertFalse(self.repository.reload_database("a").success)
-            self.assertIs(logs.records[0].exc_info[1], error)
+            self.assertEqual(
+                [record.getMessage() for record in logs.records],
+                [f"Error refreshing database a: {type(error).__name__}"],
+            )
+            self.assertIsNone(logs.records[0].exc_info)
             self.assertEqual(self.entries(), {"a": "read 1"})
             self.assertEqual(list(self.repository.get_cdn_types("a")), ["1"])
 
@@ -946,8 +950,11 @@ class RepositoryDetailTests(unittest.TestCase):
         )
         self.assertNotIn("refresh", result.error_message.lower())
         self.assertNotIn("database is locked", result.error_message)
-        self.assertIn("database is locked", logs.output[0])
-        self.assertIsNotNone(logs.records[0].exc_info)
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            ["Error refreshing database locked.mdb: OSError"],
+        )
+        self.assertIsNone(logs.records[0].exc_info)
 
     def test_a_failed_reload_names_a_known_cause(self):
         class SharingViolationParser(FakeLifecycleParser):

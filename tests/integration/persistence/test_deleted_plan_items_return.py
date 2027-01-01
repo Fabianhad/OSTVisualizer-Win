@@ -24,6 +24,9 @@ from ost_visualizer.application.use_cases.project.insert_takeoffs_use_case impor
     InsertTakeoffsUseCase,
 )
 from ost_visualizer.infrastructure.database.sql_text import bracketed
+from ost_visualizer.infrastructure.mdb.components.annotation_operations import (
+    ANNOTATION_TABLE_BY_TYPE,
+)
 from ost_visualizer.presentation.services.annotation_write_coordinator import (
     AnnotationWriteCoordinator,
 )
@@ -38,6 +41,16 @@ _LINKED = (
     ("line", "BidALines"),
     ("dimension", "BidDimensions"),
     ("arrow", "BidArrows"),
+)
+_LAYERED_KINDS = (
+    "rect",
+    "oval",
+    "cloud",
+    "polygon",
+    "highlight",
+    "callout",
+    "hotlink",
+    "text",
 )
 _PLACE = [96.0, 96.0, 192.0, 192.0]
 _SET_REFERENCE_SQL = "UPDATE [BidTakeoffs] SET {column}=? WHERE [UID]=?"
@@ -59,6 +72,9 @@ _ACTIVITY_SQL = (
 )
 _HOTLINK_SQL = "SELECT [BidPageViewUID] FROM [BidHotLinks]"
 _ORIGIN_SQL = "SELECT [Origin] FROM [BidNamedViews] ORDER BY [UID]"
+_LAYERS_SQL = "SELECT [BidLayerUID] FROM {table}"
+_TEXT_LAYERS_SQL = "SELECT [BidLayerUID] FROM [BidTexts] ORDER BY [UID]"
+_LAYER_BY_NAME_SQL = "SELECT [UID] FROM [BidLayers] WHERE [BidUID]=? AND [Name]=?"
 
 
 class _PlanItems:
@@ -96,6 +112,12 @@ class _PlanItems:
             self.database, self.bid, [spec], PasteRefRemap(takeoff_uids=links)
         )[0]
 
+    def annotation_layer(self):
+        rows = self.execute(_LAYER_BY_NAME_SQL, int(self.bid), "Annotation")
+        if rows:
+            return rows[0][0]
+        return int(self.writer.insert_layer(self.database, self.bid, "Annotation", 0))
+
     def saved_annotations(self):
         return self.reader.get_bid_data(self.database, self.bid)[6]
 
@@ -124,11 +146,12 @@ class _PlanItems:
         self.assertTrue(self.writer.delete_takeoffs(self.database, list(uids)))
         return RemovedTakeoffRows.from_value(removed.as_value())
 
-    def restore(self, removed, *uids, moved=None):
+    def restore(self, removed, *uids, moved=None, percents_left_out=0):
         restored = dict(zip(uids, self.place(len(uids)), strict=True))
-        InsertTakeoffsUseCase(self.writer).restore_removed_rows(
+        left_out = InsertTakeoffsUseCase(self.writer).restore_removed_rows(
             self.database, self.bid, removed, restored, moved or {}
         )
+        self.assertEqual(left_out, percents_left_out)
         return restored
 
 
@@ -268,6 +291,66 @@ class _DeletedPlanItems(_PlanItems):
                 self.assertEqual([r[0] for r in self.execute(_ORIGIN_SQL)], [origin])
                 self.execute("DELETE FROM [BidNamedViews]")
 
+    def test_a_restored_text_has_its_stored_layer_or_none(self):
+        layer = self.annotation_layer()
+        self.annotate("text", Text="A")
+        self.annotate("text", Text="B")
+        self.execute(
+            "UPDATE [BidTexts] SET [BidLayerUID]=? WHERE [UID]="
+            "(SELECT MAX([UID]) FROM [BidTexts])",
+            layer,
+        )
+        saved = self.saved_annotations()
+        self.assertEqual([item.layer_uid for item in saved], [str(layer)] * 2)
+        self.writer.delete_annotations(
+            self.database, [(item.uid, "text") for item in saved]
+        )
+        self.restore_annotations(saved)
+        rows = self.execute(_TEXT_LAYERS_SQL)
+        self.assertEqual([row[0] for row in rows], [None, layer])
+
+    def test_every_kind_of_annotation_without_a_layer_returns_without_one(self):
+        self.annotation_layer()
+        view = self.annotate("namedview", Text="View")
+        for kind in _LAYERED_KINDS:
+            self.annotate(
+                kind, **({"BidPageViewUID": view} if kind == "hotlink" else {})
+            )
+        saved = [item for item in self.saved_annotations() if not item.is_namedview]
+        self.assertEqual(len(saved), len(_LAYERED_KINDS))
+        self.writer.delete_annotations(
+            self.database, [(item.uid, item.annotation_type) for item in saved]
+        )
+        self.restore_annotations(saved)
+        for kind in _LAYERED_KINDS:
+            with self.subTest(kind=kind):
+                table = ANNOTATION_TABLE_BY_TYPE[kind]
+                stored = self.execute(_LAYERS_SQL.format(table=bracketed(table)))
+                self.assertEqual([row[0] for row in stored], [None])
+
+    def test_a_replaced_layer_is_the_listed_one_of_two_with_the_same_name(self):
+        first = self.annotation_layer()
+        second = int(
+            self.writer.insert_layer(self.database, self.bid, "Annotation 2", 9)
+        )
+        self.annotate("text", Text="A")
+        (saved,) = self.saved_annotations()
+        saved.layer_uid, saved.stored_without_layer = "990", False
+        specs = AnnotationWriteCoordinator.annotation_specs_from_saved([saved])
+        self.execute("UPDATE [BidLayers] SET [Name]='Annotation' WHERE [UID]=?", second)
+        for low, high in ((first, second), (second, first)):
+            with self.subTest(listed=high):
+                for uid, sequence in ((low, 1), (high, 5)):
+                    self.execute(
+                        "UPDATE [BidLayers] SET [Sequence]=? WHERE [UID]=?",
+                        sequence,
+                        uid,
+                    )
+                (placed,) = self.writer.with_existing_layers(
+                    self.database, self.bid, specs
+                )
+                self.assertEqual(placed.layer_uid, str(high))
+
     def test_takeoffs_that_stayed_are_linked_to_the_restored_takeoff_again(self):
         for column in ("TypGroupTakeoffUID", "TypPageTakeoffUID", "TypGroupMarkerUID"):
             self.refer(self.third, column, int(self.first))
@@ -360,7 +443,7 @@ class _DeletedPlanItems(_PlanItems):
         self.execute(_PERCENT_SQL, 6, int(self.first), 60.0, None, None, None)
         removed = self.delete(self.first)
         self.execute("DELETE FROM [BidLaborActivity]")
-        self.restore(removed, self.first)
+        self.restore(removed, self.first, percents_left_out=1)
         self.assertEqual([r[2] for r in self.execute(_PERCENTS_SQL)], [60.0])
 
     def test_a_takeoff_without_other_rows_has_nothing_to_restore(self):
@@ -415,6 +498,7 @@ class RestoredAnnotationProjectionTests(unittest.TestCase):
         self.added = []
         data = SimpleNamespace(
             get_takeoff=lambda uid: uid if uid == "1" else None,
+            get_annotation_layer_uid=lambda: "3",
             add_annotations=self.added.extend,
         )
         bus = SimpleNamespace(publish=lambda *_args, **_kwargs: None)
@@ -439,6 +523,16 @@ class RestoredAnnotationProjectionTests(unittest.TestCase):
     def test_the_shown_item_keeps_the_same_links_as_the_stored_one(self):
         self.assertEqual(self.shown_links(keeps=True), {"BidTakeoffFromUID": "1"})
         self.assertEqual(self.shown_links(keeps=False), {})
+
+    def test_an_item_restored_without_a_layer_is_shown_as_it_is_read(self):
+        self.shown_links(keeps=True)
+        self.assertEqual(
+            (self.added[0].layer_uid, self.added[0].stored_without_layer), ("3", True)
+        )
+        self.shown_links(keeps=False)
+        self.assertEqual(
+            (self.added[0].layer_uid, self.added[0].stored_without_layer), ("", False)
+        )
 
 
 if __name__ == "__main__":

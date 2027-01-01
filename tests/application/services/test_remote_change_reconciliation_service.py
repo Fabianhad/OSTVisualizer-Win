@@ -5,6 +5,7 @@ from unittest.mock import patch
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     ConcurrencyToken,
+    DamagedRow,
     HydratedDatabaseChangeBatch,
     ReconciliationFailureKind,
     ReconciliationResult,
@@ -2236,6 +2237,26 @@ class RemoteReconciliationBoundaryTests(unittest.TestCase):
             on_complete=lambda _success: None,
             resource_uid_aliases_by_family=aliases,
         )
+
+    def test_a_damaged_shared_row_is_named_again_only_after_its_database_was_closed(
+        self,
+    ):
+        service, _data, events, _tokens, _drafts = self._fixture()
+        row = DamagedRow("BidLayers", "0")
+
+        def notices_after_naming():
+            events.published.clear()
+            for database in ("database", "other-database"):
+                service.name_damaged_shared_rows(database, (row,))
+            return self._names(events).count(AppEvents.STATUS_NOTICE)
+
+        self.assertEqual(notices_after_naming(), 2)
+        self.assertEqual(notices_after_naming(), 0)
+        service.forget_damaged_shared_rows("database")
+        self.assertEqual(notices_after_naming(), 1)
+        self.assertEqual(notices_after_naming(), 0)
+        service.forget_damaged_shared_rows("never-named")
+        self.assertEqual(notices_after_naming(), 0)
 
     @staticmethod
     def _names(events):

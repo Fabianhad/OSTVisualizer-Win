@@ -44,11 +44,7 @@ class ReloadDatabaseUseCase:
             close_connections=close_connections,
         )
         if not result.success:
-            self.logger.error(
-                "Database reload failed for %s: %s",
-                target_path,
-                result.error_message,
-            )
+            self.logger.error("Database reload failed for %s", target_path)
             return False
         repo = self.file_manager.project_repository
         cdn_file_path = prev_bid_ref.file_path if prev_bid_ref else target_path

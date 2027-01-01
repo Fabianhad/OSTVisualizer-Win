@@ -122,6 +122,8 @@ class AnnotationViewBuilderTests(unittest.TestCase):
         self.assertIs(use_case.view_manager, managers["annotation"])
         self.assertIs(use_case.view_window_manager, managers["view"])
         self.assertIs(use_case.main_view_manager, managers["main"])
+        self.assertIs(use_case.project_data, services["project_data_service"])
+        self.assertIs(use_case.config_model, services["config_model"])
 
 
 class AnnotationViewBuilderLoggingAndFallbackTests(unittest.TestCase):

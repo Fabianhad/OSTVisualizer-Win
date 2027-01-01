@@ -2798,6 +2798,21 @@ class PageLayerAndCleanupTests(_PageLoadFixture):
         )
         self.assertIs(view._white_canvas_item.scene(), view._scene)
 
+    def test_a_page_without_a_known_size_gets_its_paper_with_the_picture(self):
+        sizes = SimpleNamespace(get_page_size=lambda _path, _index: (0.0, 0.0))
+        view, _ = self._load(
+            load_coordinator=PageLoadStrategyService(sizes),
+            image_path="base.png",
+            width_pts=0.0,
+            height_pts=0.0,
+        )
+        self.assertIsNone(view._white_canvas_item)
+        self._answer(self._first_request())
+        paper = view._white_canvas_item
+        self.assertIsNotNone(paper)
+        self.assertEqual(paper.rect(), QtCore.QRectF(0.0, 0.0, 122.0, 158.0))
+        self.assertIs(paper.scene(), view._scene)
+
     def test_a_page_counts_as_shown_while_any_picture_of_it_is(self):
         view, _ = self._load()
         self.assertFalse(view._has_loaded_page_visual_items())

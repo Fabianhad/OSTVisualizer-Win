@@ -126,6 +126,23 @@ class SqlV1BidPathTests(unittest.TestCase):
             1,
         )
 
+    def test_duplicate_bid_stores_condition_folders_in_a_ring_at_the_top_level(self):
+        folder = self.trees[1]["BidConditionFolders"]
+        self.database.connection.execute(
+            "UPDATE BidConditionFolders SET ParentUID=UID WHERE UID=?", (folder,)
+        )
+        before = self.database.rows("BidConditionFolders", "BidUID=?", 1)
+        new_uid = self.writer.duplicate_bid("db", "1")
+        self.assertEqual(
+            self.database.connection.execute(
+                "SELECT ParentUID FROM BidConditionFolders WHERE BidUID=?", (new_uid,)
+            ).fetchall(),
+            [(None,)],
+        )
+        self.assertEqual(
+            self.database.rows("BidConditionFolders", "BidUID=?", 1), before
+        )
+
     def test_reading_the_bid_answers_on_a_v1_database(self):
         raw = self.reader.get_raw_bid_data("db", "1")
         self.assertIsNotNone(raw)

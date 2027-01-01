@@ -178,6 +178,39 @@ class CrossSystemWorkflowTests(unittest.TestCase):
         self.assertTrue(undo.can_undo())
         error.assert_called_once()
 
+    def test_a_move_redo_whose_takeoff_is_gone_is_told_once_and_leaves_the_list(self):
+        for queued in (False, True):
+            with self.subTest(queued=queued):
+                handler, data, write, undo = self.mixed_handler(queued)
+                move = ("parent", [0, 0, 96, 0, 96, 96], [10, 0, 106, 0, 106, 96])
+                if queued:
+                    uid, old, new = move
+                    handler._push_sql_geometry_history(
+                        handler._ui_state.get_selected_bid_ref(),
+                        [(uid, old)],
+                        [(uid, new)],
+                        [],
+                        [],
+                        [],
+                        [],
+                        ("p1",),
+                    )
+                    write.queue_plan_geometry = lambda _db, _bid, done, **_values: done(
+                        history_fixture.PlanPropertyHistoryIdentityTests.committed()
+                    )
+                else:
+                    handler.on_positions_flushed([move], [])
+                undo.undo()
+                self.assertTrue(undo.can_redo())
+                del data.takeoffs["parent"]
+                with patch(
+                    "ost_visualizer.presentation.services.undo_redo_service.show_error"
+                ) as error:
+                    self.assertFalse(undo.redo())
+                    self.assertFalse(undo.can_redo())
+                    self.assertFalse(undo.redo())
+                error.assert_called_once()
+
     def test_queued_mixed_paste_scale_before_completion_then_undo_redo(self):
         handler, data, write, undo = self.mixed_handler(True)
         source_annotation = annotation_resource_id("text", "source-ann")

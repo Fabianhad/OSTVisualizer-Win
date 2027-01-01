@@ -4,6 +4,7 @@ from ....domain.entities.project_constants import (
     is_deleted_bids_project_uid,
 )
 from ...database.bid_owned_identity import (
+    MissingBidOwnedUidError,
     require_existing_unique_bid_owned_uid_matches,
     require_unique_bid_owned_uid_matches,
 )
@@ -77,7 +78,9 @@ class ProjectOperationsMixin(AccessIdentityAllocationMixin):
                     )
                 return True
         except Exception as exc:
-            if self._record_caught_mutation_error(exc):
+            if self._record_caught_mutation_error(exc) or isinstance(
+                exc, MissingBidOwnedUidError
+            ):
                 raise
             self.logger.exception(
                 "Failed to move bids %s to project %s in %s",

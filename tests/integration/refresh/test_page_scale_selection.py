@@ -264,7 +264,13 @@ class PageScaleSurfaceSyncRegressionTests(unittest.TestCase):
                 coordinator._nav.refresh_snapshot.place_condition_uids = (
                     [snapshot_condition] if snapshot_condition else []
                 )
+                coordinator.project_data.get_bid_conditions = lambda: {
+                    "condition-1": object()
+                }
+                coordinator._is_condition_placeable = lambda uid: uid == "condition-1"
+                coordinator._is_takeoff_2d_view_active = lambda: True
                 reconcile_calls = []
+                entered = []
 
                 class Placement:
                     is_active = False
@@ -278,10 +284,15 @@ class PageScaleSurfaceSyncRegressionTests(unittest.TestCase):
                         reconcile_calls.append(accept_reconstructed_conditions)
                         return True
 
+                    @staticmethod
+                    def enter(*condition_uids, entered=entered):
+                        entered.append(condition_uids)
+
                 coordinator._placement = Placement()
                 coordinator._finish_refresh(
                     accept_reconstructed_placement_conditions=True
                 )
                 self.assertEqual(reconcile_calls, [])
+                self.assertEqual(entered, [])
                 self.assertEqual(coordinator.select_mode_resets, [])
                 self.assertIsNone(coordinator._pending_takeoff_place_condition_uid)

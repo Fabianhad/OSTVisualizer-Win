@@ -128,7 +128,6 @@ from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_ARE_WAITING_FOR_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_WERE_NOT_SAVED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_ONE_CHANGE_WAS_NOT_SAVED,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CONNECTION_WAS_LOST_FOR_TOO_LONG,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN,
     SQL_ERRORS_MESSAGE_SQL_SERVER_RETURNED_AN_UNEXPECTED_ERROR,
@@ -678,13 +677,8 @@ class QueuedWritesSurviveADropTests(_DropBase):
         self.assertEqual((self.x(second), self.x(third)), before)
 
         self.assertEqual(self.boxes, [])
-        self.assertLessEqual(
-            self.ui.notices.count(
-                LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE
-            ),
-            2,
-            self.ui.notices,
-        )
+        lost = LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE
+        self.assertEqual(self.ui.notices, [lost, MORE_NOT_SAVED.format(message=lost)])
 
 
 class DelayedSavesAreHeldTests(_DropBase):
@@ -945,9 +939,10 @@ class DelayedSavesStayWithTheirBidTests(_DelayedSavesBase):
                 ui_access_manager=None,
                 sql_collaboration_coordinator=client.coordinator,
                 close_guard=SimpleNamespace(
+                    changes_waiting_for_a_reload=lambda _database_id: 0,
                     confirm_unload_without_settings=lambda _parent, _name, count: (
                         self.asked.append(count) or self.unload_anyway
-                    )
+                    ),
                 ),
             ),
             make_workspace_state_model(),
@@ -1112,6 +1107,9 @@ class DelayedSavesStayWithTheirBidTests(_DelayedSavesBase):
             self.rounds(lambda: not self.saves.has_held_settings(self.a.database_id))
         )
         self.assertFalse(self.a.worker_alive())
+        self.assertFalse(
+            self.a.coordinator.keeps_writes_for_reconnect(self.a.database_id)
+        )
         self.file_handler().unload_file_path(self.a.database_id)
         self.assertEqual((self.asked, self.warnings), ([], []))
         self.assertEqual(self.unloaded, [self.a.database_id])
@@ -2900,11 +2898,12 @@ class CommitUnknownAtADropTests(_DropBase):
         dialog and without blaming another session, and the other waiting
         changes are sent."""
         first, second, _third = self.takeoffs
-        self.a.store.arm("hydrate_operation", ValueError("model: unreadable history"))
+        refused = self.versions_of_the_next_save_are_unreadable()
         unknown, same, other = self.unknown_behind_a_drop(
             "lost_reply", (first, 1), (first, 5), (second, 2)
         )
         self.finish(unknown, same, other)
+        self.assertEqual(set(refused), {unknown.operation_id})
         self.assertEqual(
             [self.outcome(op) for op in (unknown, same, other)],
             [
@@ -2919,6 +2918,40 @@ class CommitUnknownAtADropTests(_DropBase):
         )
         self.assertEqual(self.boxes, [])
         self.assertEqual(self.conflict_dialogs, [])
+        self.assertTrue(self.model.settle())
+        self.assertEqual(convergence_violations(self.model), [])
+
+    def versions_of_the_next_save_are_unreadable(self):
+        """However often the app asks for them; returns the refused questions."""
+        markers = self.model.database.markers
+        earlier, refused = set(markers), []
+        read = self.a.store.hydrate_operation
+
+        def hydrate_operation(database_id, operation_id):
+            own = next(item for item in markers if item not in earlier)
+            if operation_id == own:
+                refused.append(operation_id)
+                msg = "model: unreadable history"
+                raise ValueError(msg)
+            return read(database_id, operation_id)
+
+        self.a.store.hydrate_operation = hydrate_operation
+        return refused
+
+    def test_versions_that_could_not_be_read_once_do_not_stop_the_change_behind(self):
+        first, second, _third = self.takeoffs
+        self.a.store.arm("hydrate_operation", ValueError("model: unreadable history"))
+        operations = self.unknown_behind_a_drop(
+            "lost_reply", (first, 1), (first, 5), (second, 2)
+        )
+        self.finish(*operations)
+        self.assertEqual(
+            [self.outcome(operation) for operation in operations],
+            [MutationOutcomeStatus.COMMITTED] * 3,
+        )
+        self.assertEqual((self.x(first), self.x(second)), (5, 2))
+        self.assertEqual(self.ui.notices, [])
+        self.assertEqual(self.boxes, [])
         self.assertTrue(self.model.settle())
         self.assertEqual(convergence_violations(self.model), [])
 
@@ -3972,9 +4005,7 @@ class EditsAfterAnAbandonedCloseTests(_AbandonedCloseMixin, _DropBase):
 
     def test_edits_lost_behind_a_failed_sign_in_are_told_with_a_true_reason(self):
         ending = _driver_error("28000", 18456)
-        stopped = NOT_SAVED_NOTICE.format(
-            reason=SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED
-        )
+        stopped = NOT_SAVED_NOTICE.format(reason=ending)
         for count, notice in (
             (1, stopped),
             (2, MORE_NOT_SAVED.format(message=stopped)),
@@ -3992,7 +4023,7 @@ class EditsAfterAnAbandonedCloseTests(_AbandonedCloseMixin, _DropBase):
         self.doCleanups()
         self.setUp()
 
-    def test_a_slow_save_refused_by_a_lost_session_still_asks_the_person(self):
+    def test_a_slow_save_refused_by_a_lost_session_is_told_in_the_status_bar(self):
         reason = "The SQL session is no longer valid."
         reported = self.fail_a_save(
             ModelRefusal(
@@ -4008,8 +4039,9 @@ class EditsAfterAnAbandonedCloseTests(_AbandonedCloseMixin, _DropBase):
             abandoned=True,
             sidebar=True,
         )
-        self.assertEqual((len(self.boxes), reported), (1, []))
-        self.assertEqual(len(self.conflict_dialogs), 1)
+        self.assertEqual((self.boxes, self.conflict_dialogs, reported), ([], [], []))
+        self.assertEqual(self.notice(), NOT_SAVED_NOTICE.format(reason=reason))
+        self.assertTrue(self.ui.panel.reload_offered())
 
     def test_the_same_failures_open_their_box_when_no_close_was_given_up(self):
         for ending, _reason in _FAILURES_THE_SESSION_SURVIVES:
@@ -4134,7 +4166,7 @@ class EditsAfterAnAbandonedCloseTests(_AbandonedCloseMixin, _DropBase):
             ),
         )
 
-    def test_a_close_while_a_reload_is_needed_offers_it_and_saves_the_edits(self):
+    def edit_behind_a_needed_reload(self):
         self.keep_the_reload("refuse")
         later = self.edit(self.a, self.takeoffs[1], 21)
         refusals = [("full", "refuse")] * 50
@@ -4152,6 +4184,10 @@ class EditsAfterAnAbandonedCloseTests(_AbandonedCloseMixin, _DropBase):
         self.a.reconciliation.fail_next.clear()
         self.rounds(lambda: False, count=20)
         self.assertEqual(self.a.state(), SynchronizationState.RECONCILIATION_REQUIRED)
+        return later
+
+    def test_a_close_while_a_reload_is_needed_offers_it_and_saves_the_edits(self):
+        later = self.edit_behind_a_needed_reload()
         self.closing.stops.clear()
         self.closing.close()
         self.closing.run_scheduled()
@@ -4162,6 +4198,74 @@ class EditsAfterAnAbandonedCloseTests(_AbandonedCloseMixin, _DropBase):
         self.assertEqual(self.outcome(later), MutationOutcomeStatus.COMMITTED)
         self.assertEqual(self.x(self.takeoffs[1]), 21)
         self.assertEqual((self.closing.stops, self.boxes), ([], []))
+
+    def unload_and_answer(self, label):
+        """The real file handler and close question; returns the unloaded files."""
+        client, unloaded, questions = self.a, [], []
+        entry = FileEntry.for_descriptor(
+            client.capabilities._registry.resolve(client.database_id), is_checked=True
+        )
+
+        def unload(path):
+            unloaded.append(path)
+            client.free()
+            client.events.publish(AppEvents.FILE_UNLOADED, file_path=path)
+            return True
+
+        def press(box):
+            questions.append(box.text())
+            [button] = [b for b in box.buttons() if b.text() == label]
+            button.click()
+
+        handler = file_operation_module.FileOperationHandler(
+            None,
+            None,
+            client.events,
+            SimpleNamespace(file_entries=[entry], update_entries=lambda _entries: None),
+            file_operation_module.FileOperationHandlerServices(
+                cleanup_deleted_files_use_case=None,
+                file_loading_service=SimpleNamespace(is_loaded=lambda _path: True),
+                working_directory_service=None,
+                unload_file_fn=unload,
+                deferred_persistence_manager=SimpleNamespace(
+                    hold_until_unloaded=lambda _path: None,
+                    cancel_for_file=lambda _path: None,
+                ),
+                ui_access_manager=None,
+                sql_collaboration_coordinator=client.coordinator,
+                close_guard=self.closing.guard,
+            ),
+            make_workspace_state_model(),
+        )
+        with patch.object(QtWidgets.QMessageBox, "exec", press):
+            handler.unload_file_path(client.database_id)
+        [question] = questions
+        self.assertIn("is waiting to be saved because the database must be", question)
+        return unloaded
+
+    def test_an_unload_while_a_reload_is_needed_offers_it_and_saves_the_edit(self):
+        later = self.edit_behind_a_needed_reload()
+        self.assertEqual(self.unload_and_answer("Reload"), [])
+        self.finish(later)
+        self.assertEqual(self.outcome(later), MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(self.x(self.takeoffs[1]), 21)
+        self.assertEqual(self.boxes, [])
+
+    def test_unload_anyway_while_a_reload_is_needed_never_sends_the_edit(self):
+        later = self.edit_behind_a_needed_reload()
+        self.assertEqual(self.unload_and_answer("Unload Anyway"), [self.a.database_id])
+        self.assertTrue(
+            self.a.dispatcher.pump_until(
+                lambda: self.outcome(later) and not self.a.coordinator._database_drains,
+                10,
+            )
+        )
+        self.assertEqual(
+            self.outcome(later), MutationOutcomeStatus.CANCELLED_BEFORE_START
+        )
+        self.assertNotEqual(self.x(self.takeoffs[1]), 21)
+        self.assertEqual(self.a.coordinator._unsaved_writes, {})
+        self.assertEqual(self.boxes, [])
 
     def test_a_drop_after_the_failed_reload_is_named_as_the_reason(self):
         self.keep_the_reload("refuse")
@@ -4293,8 +4397,10 @@ class EditsAfterAnAbandonedCloseTests(_AbandonedCloseMixin, _DropBase):
         unknown = self.slow()
         behind = self.edit(self.a, self.takeoffs[1], 4)
         self.assertTrue(self.slow_save_line())
+        self.a.store.go_offline(_SHORT_DROP_SECONDS)
         self.writer.let_go()
         self.a.pump()
+        self.assertIsNone(self.outcome(unknown))
         self.assertFalse(self.slow_save_line())
         self.finish(unknown, behind)
         self.assertEqual(self.outcome(unknown), MutationOutcomeStatus.COMMITTED)
@@ -4309,6 +4415,7 @@ class EditsAfterAnAbandonedCloseTests(_AbandonedCloseMixin, _DropBase):
         self.assertTrue(self.closing.guard._shutdown_timer.isActive())
         self.a.pump()
         self.assertEqual(self.closing.stops, [])
+        self.assertTrue(self.slow_save_line())
         self.writer.let_go()
         self.a.pump()
         self.assertEqual(self.closing.stops, [])

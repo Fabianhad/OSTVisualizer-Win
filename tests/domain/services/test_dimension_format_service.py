@@ -133,6 +133,7 @@ class DimensionParsingTableTests(unittest.TestCase):
             ("-3' 4", -40.0),
             ("3' 1/2", 36.5),
             ("3'1/2\"", 36.5),
+            ("3'-1/2\"", 36.5),
             ("-3' 7/8", -36.875),
             ("1' 2 1/4\"", 14.25),
             ("1'-2 1/4", 14.25),
@@ -180,6 +181,8 @@ class DimensionParsingTableTests(unittest.TestCase):
             "--5",
             "5'' 3",
             "3' 4 1/2 3",
+            "21/2",
+            "3' 11/2",
         ):
             with self.subTest(text=text):
                 self.assertIsNone(display_to_inches(text))

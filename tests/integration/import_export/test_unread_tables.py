@@ -13,6 +13,7 @@ from ost_visualizer.application.dtos.condition_summary_dtos import (
     ConditionSummaryGrouping,
 )
 from ost_visualizer.application.dtos.export_dto import ExportErrorCode, ExportResultDto
+from ost_visualizer.application.dtos.unread_tables import unread_when_opened_message
 from ost_visualizer.application.services.project_read_service import ProjectReadService
 from ost_visualizer.application.services.summary_csv_export_service import (
     SummaryCsvExportService,
@@ -287,10 +288,21 @@ class BidFileExportTests(UnreadTableTestCase):
                     self.target.write_text(OLDER_FILE)
                     self.file.unreadable = table
                     shown = self.export(backend(self.file), "export_as_ost")
-                    kinds = EXPORT_KINDS.get(table, "other records")
+                    kinds = EXPORT_KINDS.get(table, f"other records ({table})")
                     message = UNREAD.format(file="OST", kinds=kinds)
                     self.assertEqual(shown, ([], [message]))
                     self.assertEqual(self.target.read_text(), OLDER_FILE)
+
+    def test_several_tables_without_a_plain_name_are_named_behind_the_others(self):
+        self.assertEqual(
+            unread_when_opened_message(
+                "PDF", {"DPCCalcFilter", "BidAreaTranslations", "Boost", "BidLayers"}
+            ),
+            UNREAD_WHEN_OPENED.format(
+                file="PDF",
+                kinds="layers, other records (BidAreaTranslations, Boost, DPCCalcFilter)",
+            ),
+        )
 
     def test_an_osp_package_is_stopped_the_same_way(self):
         self.target.write_text(OLDER_FILE)

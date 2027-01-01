@@ -16,6 +16,8 @@ class ElevationTextValidityCharacterizationTests(unittest.TestCase):
             "12'-6\"",
             "5' 0\"",
             "5'x",
+            "5'",
+            "-4'",
             '6"',
             '1/2"',
             '3 1/2"',
@@ -41,8 +43,6 @@ class ElevationTextValidityCharacterizationTests(unittest.TestCase):
             "'",
             "m",
             "@T 5'",
-            "5'",
-            "-4'",
             "5' wall",
         )
         for text in rejected:
@@ -61,6 +61,16 @@ class ExtractZValueCharacterizationTests(unittest.TestCase):
         self.assertEqual(
             extract_z_value_from_name("Slab @T 12' 6 1/2\""), (150.5, True)
         )
+
+    def test_feet_alone_are_read_as_whole_feet(self):
+        for name, expected in (
+            ("Wall @T 10'", (120.0, True)),
+            ("Wall @B 10'", (120.0, False)),
+            ("Wall @ 10'", (120.0, False)),
+            ("Wall @T -4\u2032 ", (-48.0, True)),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(extract_z_value_from_name(name), expected)
 
     def test_metric_values_are_converted_to_inches(self):
         value, is_top = extract_z_value_from_name("Wall @T 2.54 m")
@@ -81,6 +91,17 @@ class ConvertElevationInNameCharacterizationTests(unittest.TestCase):
         self.assertEqual(
             convert_elevation_in_name("Wall @B 243.84 cm", False), "Wall @B 8' 0\""
         )
+
+    def test_feet_alone_are_converted_like_feet_and_inches(self):
+        for mark in ("'", "\u2032"):
+            for metric, expected in (
+                (True, "Wall @T 304.80 cm"),
+                (False, "Wall @T 10' 0\""),
+            ):
+                with self.subTest(mark=mark, metric=metric):
+                    self.assertEqual(
+                        convert_elevation_in_name(f"Wall @T 10{mark}", metric), expected
+                    )
 
     def test_names_without_a_full_elevation_are_left_alone(self):
         for name in ("Wall", "Wall @T later", "Wall @T 5' junk"):
@@ -245,7 +266,12 @@ class ImperialElevationParsingTests(unittest.TestCase):
         self.assertEqual(self.parse("-0' 6\""), -6.0)
 
     def test_feet_only(self):
-        for text, expected in (("5'x", 60.0), ("5\u2032x", 60.0), ("-4'x", -48.0)):
+        for text, expected in (
+            ("5'x", 60.0),
+            ("5\u2032x", 60.0),
+            ("-4'x", -48.0),
+            ("5'", 60.0),
+        ):
             with self.subTest(text=text):
                 value = self.parse(text)
                 self.assertEqual(value, expected)
@@ -723,8 +749,8 @@ class PrivateParserSearchSemanticsTests(unittest.TestCase):
     imperial = staticmethod(position_parser._parse_imperial_elevation)
     metric = staticmethod(position_parser._parse_metric_elevation)
 
-    def test_a_foot_mark_needs_a_word_boundary_after_it(self):
-        self.assertEqual(self.imperial("5'"), 0.0)
+    def test_a_foot_mark_needs_the_end_or_a_word_boundary_after_it(self):
+        self.assertEqual(self.imperial("5'"), 60.0)
         self.assertEqual(self.imperial("5' x"), 0.0)
         self.assertEqual(self.imperial("5'x"), 60.0)
 

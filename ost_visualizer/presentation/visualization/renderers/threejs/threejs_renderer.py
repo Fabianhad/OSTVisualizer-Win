@@ -6,6 +6,7 @@ import os
 import re
 import tempfile
 import webbrowser
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +31,8 @@ from .....domain.services.page_image_plane_transform import (
 from ....texts import THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION
 from ....utils.theme import current_theme_scheme
 from ...exporters import ost_pdf_writer
+from ...pdf import ost_pdf
+from ...pdf.pdfium_lock import pdfium_lock
 from ...utils.replaced_files import files_replaced_on_success
 from .adapters.threejs_mesh_adapter import ThreejsMeshAdapter
 from .mesh_processor import process_meshes_for_threejs
@@ -61,6 +64,7 @@ class ThreejsSceneOptions:
     subtitle: str = ""
     show_edges: bool = False
     show_tower_crane: bool = True
+    on_page_without_drawing: Callable[[str], None] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -153,6 +157,10 @@ def visualize_with_threejs(
             if options.active_page_uid in exported_page_uids
             else exported_page_uids[0]
         )
+        if options.on_page_without_drawing is not None:
+            for page in page_entries:
+                if not page["pdf_document_uid"]:
+                    options.on_page_without_drawing(page["uid"])
         scene_data["takeoffs_2d"] = takeoffs_2d
         if elevation_callouts:
             scene_data["elevation_callouts"] = elevation_callouts
@@ -188,6 +196,8 @@ def _build_multi_page_data(
     elevation_callouts = []
     pdf_documents_by_source_page: dict[tuple[str, int], str] = {}
     pdf_documents = []
+    pages_that_open: dict[str, frozenset[int]] = {}
+    page_indexes = {int(page["pdf_page_index"] or 0) for page in pages}
     takeoffs_by_page: dict[str, list[Takeoff]] = {}
     for takeoff in bid_takeoffs:
         takeoffs_by_page.setdefault(takeoff.page_uid or "", []).append(takeoff)
@@ -200,7 +210,14 @@ def _build_multi_page_data(
             normalized_pdf_path = os.path.abspath(pdf_path)
             source_page_key = (normalized_pdf_path, pdf_page_index)
             pdf_document_uid = pdf_documents_by_source_page.get(source_page_key, "")
-            if not pdf_document_uid:
+            if normalized_pdf_path not in pages_that_open:
+                pages_that_open[normalized_pdf_path] = _pdf_pages_that_open(
+                    normalized_pdf_path, page_indexes
+                )
+            if (
+                not pdf_document_uid
+                and pdf_page_index in pages_that_open[normalized_pdf_path]
+            ):
                 data_base64 = _extract_pdf_page_base64(
                     normalized_pdf_path, pdf_page_index
                 )
@@ -273,6 +290,27 @@ def _build_multi_page_data(
             takeoffs_2d.extend(page_takeoffs_2d)
             elevation_callouts.extend(page_elevation_callouts)
     return page_entries, pdf_documents, takeoffs_2d, elevation_callouts
+
+
+def _pdf_pages_that_open(pdf_path: str, page_indexes: set[int]) -> frozenset[int]:
+    with pdfium_lock:
+        renderer = ost_pdf.PDFRenderer()
+        try:
+            if not renderer.open(pdf_path):
+                return frozenset()
+            page_count = renderer.page_count()
+            pages = frozenset(
+                page_index
+                for page_index in page_indexes
+                if min(renderer.page_size(page_index)) > 0
+            )
+        finally:
+            renderer.close()
+    if not _extract_pdf_page_base64(
+        pdf_path, page_count - 1
+    ) or _extract_pdf_page_base64(pdf_path, page_count):
+        return frozenset()
+    return pages
 
 
 def _extract_pdf_page_base64(pdf_path: str, page_index: int) -> str:

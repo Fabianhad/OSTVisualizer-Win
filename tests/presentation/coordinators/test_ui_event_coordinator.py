@@ -11,7 +11,7 @@ from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
-from unittest.mock import MagicMock, Mock, call, patch
+from unittest.mock import ANY, MagicMock, Mock, call, patch
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtTest import QTest
@@ -226,9 +226,11 @@ from ost_visualizer.presentation.texts import (
     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_RENAMED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING,
     UI_EVENT_COORDINATOR_MESSAGE_THE_OPERATION_COULD_NOT_BE_COMPLETED,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_CHANGE_WAS_SAVED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_WAS_DELETED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THIS_BID_HAS_NO_LAYERS_OF_ITS,
+    UI_EVENT_COORDINATOR_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION,
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED,
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED_VERSION_NOT_CONFIRMED,
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_DELETED,
@@ -261,9 +263,9 @@ from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_WAS_CLOSED_BEFORE_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_DID_NOT_COMMIT,
     UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
@@ -1050,6 +1052,15 @@ class _UIEventCoordinatorTakeoffsChangedFixture(unittest.TestCase):
 
 class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedFixture):
     """UIEventCoordinator: lifecycle and combined contracts."""
+
+    def test_the_page_size_provider_reaches_the_3d_takeoffs(self):
+        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator.visualization_service = Mock(spec=VisualizationService)
+        provider = object()
+        coordinator.set_page_size_provider(provider)
+        coordinator.visualization_service.set_page_size_provider.assert_called_once_with(
+            provider
+        )
 
     def test_pending_3d_mutations_remain_scoped_across_database_switches(self):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
@@ -3566,6 +3577,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         coordinator.project_data = ProjectData()
         coordinator._sql_collaboration = FakeSqlCollaboration()
         coordinator._status_panel = None
+        coordinator._undo_service = None
         coordinator._cache_bid_data = lambda _loaded_files: None
         coordinator._do_file_refresh()
         loaded_file = coordinator.main_window.project_view.loaded_files[0]
@@ -4720,6 +4732,7 @@ class UIEventCoordinatorOnRemoteHierarchyChangedTests(
             selected_file_path=None,
             get_selected_bid_ref=lambda: None,
         )
+        coordinator._undo_service = None
         coordinator._cache_bid_data = lambda _loaded_files: None
         coordinator._sidebar = SimpleNamespace(
             refresh_conditions_from_memory=lambda: None
@@ -12523,6 +12536,7 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
         )
         coordinator._undo_service = SimpleNamespace(
             clear=lambda: calls.append("clear-undo"),
+            drop_steps_of_replaced_bids=lambda: calls.append("drop-window-steps"),
             invalidate_remote_changes=lambda *_args, **_kwargs: calls.append(
                 "invalidate-undo"
             ),
@@ -12535,7 +12549,9 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
             ("selection", source, list(uids))
         )
         coordinator.project_data = SimpleNamespace(
-            get_current_file_path=lambda: "a.mdb"
+            get_current_file_path=lambda: "a.mdb",
+            is_open_bid_replaced=lambda: False,
+            forget_replaced_bid=lambda: calls.append("forget"),
         )
         coordinator._nav = SimpleNamespace(
             start_refresh=lambda _ui_state, _placement, selected_area_uid="": (
@@ -12560,6 +12576,8 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
             [
                 ("cancel", "a.mdb"),
                 "clear-undo",
+                "forget",
+                "drop-window-steps",
                 ("cancel-interactions", "a.mdb"),
                 ("selection", coordinator._SOURCE_MODEL, []),
                 "start",
@@ -13943,6 +13961,7 @@ class PageScaleSurfaceSyncRegressionTests(unittest.TestCase):
         cached = []
         rebuilt = []
         coordinator.project_data = SimpleNamespace(get_hierarchy=lambda: hierarchy)
+        coordinator._undo_service = None
         coordinator._cache_bid_data = cached.append
         coordinator.main_window = SimpleNamespace(
             project_view=SimpleNamespace(
@@ -14781,7 +14800,9 @@ class UIEventCoordinatorLayerSidebarMatchesTheDatabaseTests(unittest.TestCase):
         coordinator._is_cleaning_up = False
         coordinator._flush_deferred_for_file = lambda _database_id: True
         coordinator._sidebar = SimpleNamespace(
-            bid_layers_sidebar=SimpleNamespace(get_neighbor_uid=lambda _d: "41"),
+            bid_layers_sidebar=SimpleNamespace(
+                get_neighbor_uid=lambda _d: "41", set_layer_name=Mock()
+            ),
             load_bid_layers_sidebar=lambda: coordinator.reloads.append("database"),
             load_bid_layers_sidebar_from_memory=lambda: coordinator.reloads.append(
                 "memory"
@@ -15899,7 +15920,7 @@ class UIEventCoordinatorBidLockedRejectionCallbackTests(unittest.TestCase):
                 [],
             ),
             (
-                "the conflict window asks",
+                "told by the session report",
                 conflict,
                 {"conflict": stopped_by(SynchronizationConflictKind.SESSION)},
                 [],
@@ -16938,6 +16959,13 @@ class NameTypedWhileTheBidLockArrivesTests(unittest.TestCase):
     def _told(self):
         return self.panel.unsaved_change_label.text()
 
+    def _notices(self):
+        return patch.object(
+            self.panel,
+            "show_unsaved_change_notice",
+            wraps=self.panel.show_unsaved_change_notice,
+        )
+
     def test_a_name_finished_after_the_lock_goes_back_and_is_told(self):
         for kind in ("layer", "condition", "folder"):
             with self.subTest(kind):
@@ -16967,7 +16995,7 @@ class NameTypedWhileTheBidLockArrivesTests(unittest.TestCase):
                 press_enter()
                 self.assertEqual((shown(), self._told()), ("Old", ""))
 
-    def test_only_a_locked_shared_bid_is_named_as_the_reason(self):
+    def test_a_right_lost_without_a_locked_shared_bid_tells_the_lost_name_once(self):
         for name, sql, locked in (("license", True, False), ("Access", False, True)):
             for kind in ("layer", "new layer", "condition", "folder"):
                 with self.subTest(name, kind=kind):
@@ -16977,9 +17005,25 @@ class NameTypedWhileTheBidLockArrivesTests(unittest.TestCase):
                     self.layers.set_interactive(False)
                     self.conditions.set_edit_enabled(False)
                     self.conditions.set_create_folder_enabled(False)
-                    if kind != "new layer":
-                        press_enter()
-                    self.assertEqual(self._told(), "")
+                    with self._notices() as notice:
+                        if kind == "new layer":
+                            self.assertEqual(
+                                self._told(),
+                                UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING,
+                            )
+                        else:
+                            self.assertEqual(self._told(), "")
+                            press_enter()
+                            notice.assert_called_once()
+                            notice.reset_mock()
+                        self.layers.set_interactive(False)
+                        self.layers.clear()
+                        self.conditions.clear()
+                        notice.assert_not_called()
+                    self.assertEqual(
+                        self._told(),
+                        UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING,
+                    )
 
     def test_a_name_kept_through_the_refresh_that_locks_the_bid_is_told_at_enter(self):
         for kind, told in (
@@ -17153,25 +17197,107 @@ class NameTypedWhileTheBidLockArrivesTests(unittest.TestCase):
                 coordinator._prepare_plan_for_authoritative_refresh = (
                     coordinator._toolbar.refresh
                 )
-                with patch.object(
-                    self.panel,
-                    "show_unsaved_change_notice",
-                    wraps=self.panel.show_unsaved_change_notice,
-                ) as notice:
+                with self._notices() as notice:
                     leave(coordinator)
                 self.assertEqual(self.layers.table.topLevelItemCount(), 0)
-                message = UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING
-                self.assertEqual(self._told(), message if lost else "")
+                self.assertEqual(
+                    self._told(),
+                    UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING
+                    if lost
+                    else "",
+                )
                 self.assertEqual(notice.call_count, int(lost))
 
-    def test_a_new_layer_removed_while_its_bid_stays_open_is_not_told(self):
-        coordinator = self._open_workspace(False)
-        self._type("new layer", "New")
-        coordinator.ui_state_manager.active_page_uid = None
-        coordinator._toolbar.refresh()
-        self.assertFalse(self.layers._interactive)
-        self.assertEqual(self.layers.table.topLevelItemCount(), 1)
-        self.assertEqual(self._told(), "")
+    def test_a_new_layer_removed_while_its_bid_stays_open_is_told_once(self):
+        def lose_the_page(coordinator):
+            coordinator.ui_state_manager.active_page_uid = None
+            coordinator._toolbar.refresh()
+
+        def open_on_screen_takeoff(coordinator):
+            coordinator.ui_access_manager._on_ost_status_changed(active=True)
+            coordinator._toolbar.refresh()
+
+        for lose, (text, lost), history in product(
+            (lose_the_page, open_on_screen_takeoff),
+            (("New", True), (" ", False)),
+            (False, True),
+        ):
+            with self.subTest(lose.__name__, text=text, history=history):
+                coordinator = self._open_workspace(history)
+                self._type("new layer", text)
+                with self._notices() as notice:
+                    lose(coordinator)
+                    self.assertFalse(self.layers._interactive)
+                    self.assertEqual(self.layers.table.topLevelItemCount(), 1)
+                    self.assertEqual(
+                        self._told(),
+                        UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING
+                        if lost
+                        else "",
+                    )
+                    coordinator.project_data.get_current_bid_ref.return_value = None
+                    coordinator._on_file_unloaded("db")
+                self.assertEqual(notice.call_count, int(lost))
+
+    def test_a_shared_layer_stored_without_its_refresh_is_scrolled_into_view(self):
+        old = [BidLayer(str(uid), "8", str(uid), True, uid) for uid in range(80)]
+        stored = [*old, BidLayer("new", "8", "Roof", True, 80)]
+        for listed_at_once in (True, False):
+            with self.subTest(listed_at_once=listed_at_once):
+                coordinator = self._open_workspace(False)
+                self.layers.resize(300, 300)
+                self.layers.show()
+                self.layers.load_layers(old)
+                data = coordinator.project_data
+                owner = data.get_bid.return_value
+                data.are_bid_layers_unread.return_value = False
+                data.get_layer_uids_in_use.return_value = set()
+                data.get_bid_layer_snapshot.return_value = old
+                if listed_at_once:
+                    data.add_saved_layer.side_effect = lambda *_saved, data=data: (
+                        data.get_bid_layer_snapshot.configure_mock(return_value=stored)
+                    )
+                table = self.layers.table
+                seen = []
+
+                def look(*_args, panel=self.layers, table=table, seen=seen):
+                    self.app.processEvents()
+                    row = table.visualItemRect(
+                        table.topLevelItem(table.topLevelItemCount() - 1)
+                    )
+                    seen.append(
+                        (
+                            panel.selected_layer_uid(),
+                            table.viewport().rect().contains(row.center()),
+                        )
+                    )
+
+                coordinator.present_queued_mutation_error = Mock(side_effect=look)
+                coordinator._on_queued_layer_insert_complete(
+                    self.layers,
+                    self.BID,
+                    owner,
+                    QueuedMutationResult(
+                        database_id="db",
+                        runtime_generation=1,
+                        operation_id="00000000-0000-4000-8000-000000000001",
+                        outcome_status=MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
+                        created_resource_ids=("new",),
+                    ),
+                    "Roof",
+                    79,
+                )
+                coordinator.present_queued_mutation_error.assert_called_once()
+                data.add_saved_layer.assert_called_once_with(
+                    self.BID, "new", "Roof", 79
+                )
+                data.get_bid_layer_snapshot.return_value = stored
+                coordinator._sidebar.load_bid_layers_sidebar_from_memory()
+                look()
+                self.assertEqual(
+                    seen,
+                    [("new", True) if listed_at_once else (None, False), ("new", True)],
+                )
 
 
 class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
@@ -17248,7 +17374,7 @@ class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
         )
         self.assertEqual(
             sidebar.typed_name_lost.callbacks,
-            [coordinator._tell_change_stopped_by_bid_lock],
+            [coordinator._tell_typed_name_lost],
         )
         self.assertEqual(
             sidebar.typed_name_dropped.callbacks,
@@ -17351,7 +17477,7 @@ class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
         )
         self.assertEqual(
             sidebar.typed_name_lost.callbacks,
-            [coordinator._tell_change_stopped_by_bid_lock],
+            [coordinator._tell_typed_name_lost],
         )
         self.assertEqual(
             sidebar.typed_name_dropped.callbacks,
@@ -19334,11 +19460,11 @@ class Sp3a5bWiringTests(unittest.TestCase):
                 "stopped behind another failure",
                 failed(
                     MutationOutcomeStatus.CANCELLED_BEFORE_START,
-                    message=SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
+                    message=SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_WAS_CLOSED_BEFORE_THE,
                 ),
                 [
                     LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED.format(
-                        reason=SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED
+                        reason=SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_WAS_CLOSED_BEFORE_THE
                     )
                 ],
             ),
@@ -19396,7 +19522,7 @@ class Sp3a5bWiringTests(unittest.TestCase):
         for outcome, message in (
             (
                 MutationOutcomeStatus.CANCELLED_BEFORE_START,
-                SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_WAS_CLOSED_BEFORE_THE,
             ),
             (
                 MutationOutcomeStatus.REJECTED,
@@ -21082,11 +21208,15 @@ class Sp3a5bRestoreSuspendedLayerToolTests(unittest.TestCase):
         def remove_second(current, _first, _second):
             del current["c-2"]
 
+        def remove_active(current, _first, _second):
+            del current["c-1"]
+
         scenarios = (
             ("replaced", replace_second),
             ("hidden", hide_second),
             ("retyped", retype_second),
             ("removed", remove_second),
+            ("removed active", remove_active),
         )
         for label, change in scenarios:
             first = _sp3a5b_condition()
@@ -21634,6 +21764,29 @@ class Sp3a5cSyncSelectionTests(unittest.TestCase):
         coordinator = self._coordinator()
         coordinator._sync_selection("2d", ["t1"])
         self.assertEqual(coordinator._selected_takeoff_uids, ("t1",))
+
+    def test_a_selection_cleared_without_release_keeps_the_sidebar_highlight(self):
+        for release, highlights, kept in (
+            (False, [], {"c1"}),
+            (True, [(set(), True)], set()),
+        ):
+            with self.subTest(release=release):
+                coordinator = self._coordinator(selected=("t1",), highlighted={"c1"})
+                coordinator._selection_projected_condition_uids = {"c1"}
+                coordinator._sync_selection("2d", [], release_projection=release)
+                self.assertEqual(coordinator.conditions_sidebar.highlights, highlights)
+                self.assertEqual(
+                    coordinator.ui_state_manager.highlighted_condition_uids, kept
+                )
+
+    def test_highlighting_without_reveal_does_not_scroll_the_sidebar(self):
+        coordinator = self._coordinator()
+        coordinator.highlight_sidebar({"c1"}, reveal=False)
+        coordinator.highlight_sidebar({"c2"})
+        self.assertEqual(
+            coordinator.conditions_sidebar.highlights,
+            [({"c1"}, False), ({"c2"}, True)],
+        )
 
 
 _NO_PLACEMENT = object()
@@ -22277,6 +22430,14 @@ class Sp3a5cExecWithCollaborationLeaseTests(unittest.TestCase):
         self.assertEqual(log, [*settled, ("release", other)])
         self.assertEqual(sum(1 for entry in log if entry[0] == "exec"), 1)
         self.assertEqual(sum(1 for entry in log if entry[0] == "cleanup"), 1)
+
+    def test_dialog_runs_for_a_database_that_is_not_the_first_loaded_one(self):
+        other = HierarchyFileEntry(file_path="other.mdb")
+        owner = HierarchyFileEntry(file_path="db.mdb")
+        dialog, (args, _kwargs), log = self._start([other, owner])
+        args[2](EditLeaseResult(True, handle=self._handle("d1")))
+        self.assertIn(("exec", dialog), log)
+        self.assertIn(("after_close", True), log)
 
 
 class _Sp3a5cOpenerHarness(unittest.TestCase):
@@ -23445,7 +23606,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         self.assertIs(kwargs["workspace_state_model"], env.workspace)
         self.assertEqual(
             kwargs["callbacks"].save_fn({"new": []}),
-            ("_save_master_condition_types", (env.file_path, {"new": []}), {}),
+            ("_save_master_condition_types", (env.file_path, {"new": []}, ANY), {}),
         )
         self.assertEqual(
             kwargs["callbacks"].delete_fn(["u1"]),
@@ -23473,6 +23634,13 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         self.assertEqual(len(args), 3)
         self.assertEqual(set(kwargs), {"edit_lease_handle"})
         self.assertIs(kwargs["edit_lease_handle"], handle)
+
+    def test_a_new_condition_type_that_was_not_saved_leaves_the_list_as_it_was(self):
+        env = self._open("open_condition_types_dialog", "ConditionTypesDialog", False)
+        env.coordinator._save_master_condition_types = lambda *_args: None
+        callbacks = env.dialog.kwargs["callbacks"]
+        self.assertIsNone(callbacks.save_fn({"new": [{"uid": "new-1", "name": "N"}]}))
+        self.assertEqual([item.uid for item in callbacks.reload_fn()], [12])
 
     def test_condition_types_dialog_without_sql_queue_reads_services_directly(self):
         env = self._open("open_condition_types_dialog", "ConditionTypesDialog", False)
@@ -23502,7 +23670,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         self.assertEqual([item.uid for item in kwargs["callbacks"].reload_fn()], [12])
         self.assertEqual(
             kwargs["callbacks"].save_fn({"new": []}),
-            ("_save_master_condition_types", (env.file_path, {"new": []}), {}),
+            ("_save_master_condition_types", (env.file_path, {"new": []}, ANY), {}),
         )
         self.assertEqual(
             kwargs["callbacks"].delete_fn(["u1"]),
@@ -23668,7 +23836,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         with patch(_sp3a5i_MODULE + ".with_saved_layer"):
             inserted = kwargs["callbacks"].insert_fn("Name", 4)
         self.assertEqual(
-            inserted, ("_insert_default_layer_from_dialog", (path, "Name", 4), {})
+            inserted, ("_insert_default_layer_from_dialog", (path, "Name", 4, ANY), {})
         )
         self.assertEqual(
             kwargs["callbacks"].delete_many_fn(["a", "b"]),
@@ -23684,7 +23852,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         )
         self.assertEqual(
             kwargs["callbacks"].update_name_fn("uid", "New"),
-            ("_update_default_layer_name_from_dialog", (path, "uid", "New"), {}),
+            ("_update_default_layer_name_from_dialog", (path, "uid", "New", None), {}),
         )
         self.assertEqual(
             kwargs["callbacks"].move_fn("uid", "other"),
@@ -24471,7 +24639,7 @@ class Sp3a5dSyncMasterDataSaveTests(unittest.TestCase):
                     env.window,
                     "Refresh Error",
                     (
-                        "The default layer was created and is shown in the list, but "
+                        "The default layer was created and added to the list, but "
                         "the rest of the list could not be refreshed."
                     ),
                 )
@@ -24523,7 +24691,7 @@ class Sp3a5dSyncMasterDataSaveTests(unittest.TestCase):
                 ("delete_default_layers", (path, ["a"])),
                 ("update_default_layer_show", (path, "uid", True)),
                 ("update_all_default_layers_show", (path, False)),
-                ("update_default_layer_name", (path, "uid", "New")),
+                ("update_default_layer_name", (path, "uid", "New", None)),
                 ("swap_default_layer_sequence", (path, "uid", "other")),
             ],
         )
@@ -25449,6 +25617,7 @@ class Sp3a5eInvalidateImageSourcesTests(unittest.TestCase):
 class Sp3a5eDatabaseRefreshedTests(unittest.TestCase):
     def _coordinator(self, log, selected=BidRef("db-a", "1"), *, sql=False):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator._is_cleaning_up = False
         coordinator._sql_collaboration = SimpleNamespace(
             uses_sql_collaboration=lambda path: sql and path == "db-a"
         )
@@ -25458,11 +25627,13 @@ class Sp3a5eDatabaseRefreshedTests(unittest.TestCase):
         coordinator.project_data = _sp3a5e_fake(
             log,
             "data",
-            ("get_current_file_path",),
+            ("get_current_file_path", "is_open_bid_replaced", "forget_replaced_bid"),
             returns={"get_current_file_path": "db-a"},
         )
         coordinator._undo_service = _sp3a5e_fake(
-            log, "undo", ("clear", "invalidate_remote_changes")
+            log,
+            "undo",
+            ("clear", "invalidate_remote_changes", "drop_steps_of_replaced_bids"),
         )
         coordinator._selected_takeoff_uids = ()
         coordinator.ui_state_manager = SimpleNamespace(
@@ -25582,6 +25753,15 @@ class Sp3a5eDatabaseRefreshedTests(unittest.TestCase):
         coordinator._on_database_refreshed(mesh_scene_unchanged=True)
         self.assertEqual(_sp3a5e_calls(log, "_mark_mesh_scene_dirty"), [])
         self.assertEqual(_sp3a5e_calls(log, "_clear_mesh_views_for_scene_update"), [])
+
+    def test_a_reload_of_the_shown_database_keeps_the_chosen_area(self):
+        log = []
+        coordinator = self._coordinator(log)
+        coordinator._on_database_refreshed()
+        calls = _sp3a5e_calls(log, "nav.start_refresh")
+        self.assertEqual(
+            [kwargs for _args, kwargs in calls], [{"selected_area_uid": "area-1"}]
+        )
 
 
 class Sp3a5eSummaryTabTests(unittest.TestCase):
@@ -28491,18 +28671,28 @@ class Sp3a5eSynchronizationConflictTests(unittest.TestCase):
             coordinator._on_synchronization_conflict(**kwargs)
         return log
 
-    def test_database_blocking_conflict_is_entered_before_the_modal_dialog(self):
+    def test_a_draft_conflict_is_entered_before_the_modal_dialog(self):
         log = self._run(
             action=ConflictResolutionAction.CANCEL_READ_ONLY,
             database_id="db-a",
             resource_type="takeoff",
             resource_id="t1",
             message="Changed elsewhere",
+            blocks_database=False,
+            draft_id="draft-1",
         )
         self.assertEqual(
             log,
             [
-                ("sql.enter_conflict", ("db-a", "Changed elsewhere"), {}),
+                (
+                    "sql.enter_resource_conflict",
+                    (
+                        "db-a",
+                        ResourceRef("takeoff", "t1", None),
+                        "Changed elsewhere",
+                    ),
+                    {},
+                ),
                 ("_prepare_for_modal_mutation_error", ("db-a",), {}),
                 (
                     "dialog.create",
@@ -28586,7 +28776,10 @@ class Sp3a5eSynchronizationConflictTests(unittest.TestCase):
         log = self._run(
             action=ConflictResolutionAction.RELOAD,
             database_id="db-a",
+            resource_type="takeoff",
+            resource_id="t1",
             message="Conflict",
+            blocks_database=False,
             draft_id="draft-1",
         )
         self.assertEqual(
@@ -28601,7 +28794,10 @@ class Sp3a5eSynchronizationConflictTests(unittest.TestCase):
         log = self._run(
             action=ConflictResolutionAction.CANCEL_READ_ONLY,
             database_id="db-a",
+            resource_type="takeoff",
+            resource_id="t1",
             message="Conflict",
+            blocks_database=False,
             draft_id="draft-1",
         )
         names = _sp3a5e_names(log)
@@ -28614,7 +28810,8 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
     1: with the SQL Edit Conflict dialog, round 2: quietly). It is now dropped
     alone with a short status-bar notice naming the kind of item, and the
     coordinator catches the change feed up; no reload, no dialog. A real draft
-    conflict (a draft id or draft choices) and a lost session keep the dialog."""
+    conflict (a draft id or draft choices) keeps the dialog; a lost session is
+    told in the status bar (2026-12-29)."""
 
     STALE = "This SQL item changed in another session. Reload the database."
 
@@ -28913,11 +29110,21 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
         self.assertEqual(len(self.created), 1)
         self.assertNotIn(("request_reload", "db"), log)
 
-    def test_a_lost_session_keeps_the_dialog(self):
-        coordinator, _panel, log, _shown = self._coordinator()
-        self._stale(coordinator, blocks_database=True)
-        self.assertEqual(len(self.created), 1)
-        self.assertEqual(log[0][0], "enter_conflict")
+    def test_a_lost_session_tells_its_reason_only_in_the_status_bar(self):
+        for message, reason in (
+            (self.STALE, self.STALE),
+            ("", UI_EVENT_COORDINATOR_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION),
+        ):
+            with self.subTest(message=message):
+                coordinator, panel, log, shown = self._coordinator()
+                self._stale(coordinator, blocks_database=True, message=message)
+                notice = LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED.format(
+                    reason=reason
+                )
+                self.assertEqual((self.created, self.dialogs), ([], []))
+                self.assertEqual(shown, [notice])
+                self.assertEqual(self._lasting(panel), notice)
+                self.assertEqual(log, [("enter_conflict", "db", message)])
 
     def _refused(self, coordinator, kind):
         coordinator._is_cleaning_up = False
@@ -28948,11 +29155,19 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
         self.assertEqual(self.dialogs, [])
         self.assertEqual(log, [])
 
-    def test_a_refused_write_from_a_lost_session_keeps_its_warning(self):
-        coordinator, _panel, log, _shown = self._coordinator()
-        self._refused(coordinator, SynchronizationConflictKind.SESSION)
-        self.assertEqual(len(self.dialogs), 1)
-        self.assertEqual(log, [("prepare", "db")])
+    def test_a_refused_write_from_a_lost_session_is_told_once_without_a_box(self):
+        notice = LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED.format(
+            reason=self.STALE
+        )
+        for reported in (False, True):
+            with self.subTest(reported=reported):
+                coordinator, panel, _log, shown = self._coordinator()
+                self._refused(coordinator, SynchronizationConflictKind.SESSION)
+                if reported:
+                    self._stale(coordinator, blocks_database=True)
+                self.assertEqual((self.created, self.dialogs), ([], []))
+                self.assertEqual(shown, [notice])
+                self.assertEqual(self._lasting(panel), notice)
 
     def _queued_behind(self, coordinator, *, critical=False):
         """Present the two results a write queued behind the stale one gets
@@ -29140,6 +29355,18 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
                 self.assertEqual(panel.collaboration_label.text(), status)
                 self.assertFalse(panel.collaboration_label.isHidden())
 
+    def test_a_notice_that_can_wait_goes_to_the_bar_with_its_check(self):
+        coordinator, panel, _log, _shown = self._coordinator()
+        waiting = []
+        panel.show_notice_when_free = lambda *args: waiting.append(args)
+        still_true = object()
+        coordinator._on_status_notice("Kept in memory.", still_true=still_true)
+        self.assertEqual(waiting, [("Kept in memory.", still_true)])
+        self.assertEqual((self._notice(panel), self._lasting(panel)), ("", ""))
+        coordinator._status_panel = None
+        coordinator._on_status_notice("Kept in memory.", still_true=still_true)
+        self.assertEqual(len(waiting), 1)
+
     def test_a_failed_slow_save_is_not_shown_while_the_window_closes(self):
         coordinator, _panel, _log, shown = self._coordinator()
         coordinator._is_cleaning_up = True
@@ -29150,7 +29377,9 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
         did_not_commit = (
             SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_DID_NOT_COMMIT
         )
-        stopped = SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED
+        stopped = (
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_WAS_CLOSED_BEFORE_THE
+        )
         not_ready = (
             SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR
         )
@@ -29160,6 +29389,12 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
             (failed, did_not_commit, True, True),
             (MutationOutcomeStatus.CANCELLED_BEFORE_START, stopped, False, True),
             (MutationOutcomeStatus.CANCELLED_BEFORE_START, expired, False, True),
+            (
+                MutationOutcomeStatus.CANCELLED_BEFORE_START,
+                "The SQL Server sign-in failed.",
+                False,
+                True,
+            ),
             (MutationOutcomeStatus.REJECTED, not_ready, False, True),
             (MutationOutcomeStatus.REJECTED, did_not_commit, False, False),
             (failed, not_ready, False, False),
@@ -29424,6 +29659,13 @@ class Sp3a5FSynchronizationConflictTests(unittest.TestCase):
         invalid=(),
         **kwargs,
     ):
+        kwargs = {
+            "resource_type": "takeoff",
+            "resource_id": "t1",
+            "blocks_database": False,
+            "draft_id": "draft-1",
+            **kwargs,
+        }
         log = []
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator._sql_collaboration = _sp3a5f_spy(
@@ -29582,6 +29824,7 @@ class Sp3a5FSynchronizationConflictTests(unittest.TestCase):
         _coordinator, _dialog, _created, log = self._run(
             message="Lost",
             action=ConflictResolutionAction.DISCARD_DRAFT,
+            allowed_actions=["discard_draft"],
             draft_id="",
         )
         self.assertEqual(_sp3a5f_calls(log, "sql.discard_local_draft"), [])
@@ -29779,6 +30022,9 @@ class Sp3a5FFileRefreshTests(unittest.TestCase):
         coordinator.project_data = _sp3a5f_spy(
             log, "data", ("get_hierarchy",), {"get_hierarchy": lambda: "hierarchy"}
         )
+        coordinator._undo_service = _sp3a5f_spy(
+            log, "undo", ("drop_steps_of_replaced_bids",)
+        )
         coordinator.main_window = SimpleNamespace(
             project_view=_sp3a5f_spy(log, "tree", ("build_complete_structure",))
         )
@@ -29803,6 +30049,7 @@ class Sp3a5FFileRefreshTests(unittest.TestCase):
                 ("data.get_hierarchy", (), {}),
                 ("build_loaded_files", ("hierarchy",), {}),
                 ("_cache_bid_data", (["loaded"],), {}),
+                ("undo.drop_steps_of_replaced_bids", (), {}),
                 ("tree.build_complete_structure", (["loaded"],), {}),
             ],
         )
@@ -29813,7 +30060,12 @@ class Sp3a5FFileRefreshTests(unittest.TestCase):
         self._run(lambda: coordinator._do_file_refresh(rebuild_project_tree=False), log)
         self.assertEqual(
             [entry[0] for entry in log],
-            ["data.get_hierarchy", "build_loaded_files", "_cache_bid_data"],
+            [
+                "data.get_hierarchy",
+                "build_loaded_files",
+                "_cache_bid_data",
+                "undo.drop_steps_of_replaced_bids",
+            ],
         )
 
     def test_hierarchy_projection_refreshes_the_tree_when_alive(self):
@@ -31137,6 +31389,7 @@ class Sp3a5FHandleBidSelectionTests(unittest.TestCase):
         begin=True,
         handler=True,
         request=None,
+        unread=False,
     ):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator.project_operations = _sp3a5f_spy(
@@ -31172,10 +31425,19 @@ class Sp3a5FHandleBidSelectionTests(unittest.TestCase):
         coordinator.project_data = _sp3a5f_spy(
             log,
             "data",
-            ("clear_bid", "deselect_pages", "get_current_file_path", "get_bid"),
+            (
+                "clear_bid",
+                "deselect_pages",
+                "get_current_file_path",
+                "get_bid",
+                "are_bid_layers_unread",
+                "get_all_pages",
+            ),
             {
                 "get_current_file_path": lambda: current_file,
                 "get_bid": lambda: None,
+                "are_bid_layers_unread": lambda: unread,
+                "get_all_pages": lambda: ["page"],
             },
         )
         coordinator._nav = _sp3a5f_spy(
@@ -31215,6 +31477,26 @@ class Sp3a5FHandleBidSelectionTests(unittest.TestCase):
         coordinator = self._coordinator(log, previous=self.BID, loading=True)
         coordinator.handle_bid_selection(self.BID)
         self.assertEqual(len(_sp3a5f_calls(log, "ops.request_load_bid")), 1)
+
+    def test_reselection_keeps_the_pages_only_while_the_layers_are_unread(self):
+        for name, previous, unread, force, kept in (
+            ("unread", self.BID, True, False, ["page"]),
+            ("read", self.BID, False, False, None),
+            ("another bid", self.PREV, True, False, None),
+            ("forced", self.BID, True, True, None),
+        ):
+            with self.subTest(name):
+                log = []
+                coordinator = self._coordinator(
+                    log,
+                    previous=previous,
+                    loading=True,
+                    unread=unread,
+                    request=lambda _bid_ref, completion: completion(True, ""),
+                )
+                coordinator.handle_bid_selection(self.BID, force=force)
+                (completed,) = _sp3a5f_calls(log, "_complete_bid_navigation_load")
+                self.assertEqual(completed[1][-1], kept)
 
     def test_refused_flush_restores_the_tree_selection_and_keeps_the_bid(self):
         log = []
@@ -31327,7 +31609,7 @@ class Sp3a5FHandleBidSelectionTests(unittest.TestCase):
             [
                 (
                     "_complete_bid_navigation_load",
-                    (self.BID, self.PREV, "C:/jobs/a.mdb", True, "done"),
+                    (self.BID, self.PREV, "C:/jobs/a.mdb", True, "done", None),
                     {},
                 )
             ],
@@ -35992,7 +36274,9 @@ class Sp3a5hQueuedPageImageCompleteTests(unittest.TestCase):
         self.assertEqual(self._run(_sp3a5h_result(MutationOutcomeStatus.COMMITTED)), [])
 
     def test_a_cancelled_change_is_told_once_in_the_status_bar(self):
-        stopped = SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED
+        stopped = (
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_WAS_CLOSED_BEFORE_THE
+        )
         expired = SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN
         cases = (
             ("behind a failed save", {"message": stopped}, set(), [stopped]),
@@ -36661,8 +36945,8 @@ class _sp3a5i_PlanView:
         )
         return self.results["layer"]
 
-    def apply_all_layer_visibility(self, show, conditions):
-        self.log.append(("plan.apply_all_layer_visibility", (show, conditions), {}))
+    def apply_all_layer_visibility(self, show, conditions, **kwargs):
+        self.log.append(("plan.apply_all_layer_visibility", (show, conditions), kwargs))
         return self.results["all_layers"]
 
 
@@ -37326,6 +37610,7 @@ class Sp3a5iApplyPlanViewVisibilityTests(unittest.TestCase):
             ),
             get_bid_conditions=lambda: self.CONDITIONS,
             get_layer_uids_shown_as=lambda layer_uid: [layer_uid],
+            is_annotation_layer_visible=lambda: "canonical",
         )
         _sp3a5i_stub(coordinator, "_update_plan_view")
         return coordinator
@@ -37429,7 +37714,11 @@ class Sp3a5iApplyPlanViewVisibilityTests(unittest.TestCase):
             [
                 ("get_page", ("p1",), {}),
                 ("plan.apply_page_image_layer_visibility", ("page",), {}),
-                ("plan.apply_all_layer_visibility", (True, self.CONDITIONS), {}),
+                (
+                    "plan.apply_all_layer_visibility",
+                    (True, self.CONDITIONS),
+                    {"annotations_without_a_layer": "canonical"},
+                ),
             ],
         )
 
@@ -37441,7 +37730,11 @@ class Sp3a5iApplyPlanViewVisibilityTests(unittest.TestCase):
         self.assertEqual(
             coordinator.log,
             [
-                ("plan.apply_all_layer_visibility", (False, self.CONDITIONS), {}),
+                (
+                    "plan.apply_all_layer_visibility",
+                    (False, self.CONDITIONS),
+                    {"annotations_without_a_layer": "canonical"},
+                ),
                 ("_update_plan_view", ("p1",), {}),
             ],
         )
@@ -37581,7 +37874,7 @@ class Sp3a5iLayerAddTests(unittest.TestCase):
         warning.assert_called_once_with(
             coordinator.main_window,
             "Refresh Error",
-            "The layer was created and is shown in the list, but the rest of the list "
+            "The layer was created and added to the list, but the rest of the list "
             "could not be refreshed.",
         )
         self.assertEqual(
@@ -38244,7 +38537,7 @@ class Sp3a5iLayerRenameTests(unittest.TestCase):
         coordinator._on_layer_renamed("l1", "New")
         self.assertEqual(
             _sp3a5i_writes(coordinator),
-            [("update_layer_name_result", ("a.mdb", "l1", "New"), {})],
+            [("update_layer_name_result", ("a.mdb", "l1", "New", None), {})],
         )
         self.assertNotIn("load_bid_layers_sidebar", _sp3a5i_names(coordinator))
 
@@ -38280,6 +38573,166 @@ class Sp3a5iLayerRenameTests(unittest.TestCase):
         box.assert_called_once()
         self.assertIsNotNone(logs.records[0].exc_info)
         self.assertEqual(coordinator.log[-1], ("load_bid_layers_sidebar", (), {}))
+
+    def test_an_uncertain_layer_save_reads_the_list_again_and_tells_no_refusal(self):
+        for name, args in (
+            ("_on_layer_added", ("New", 3)),
+            ("_on_layer_deleted", ("l1",)),
+            ("_on_layers_deleted", (["l1", "l2"],)),
+            ("_on_layer_moved", ("l1", 1)),
+            ("_on_layer_renamed", ("l1", "New")),
+        ):
+            with (
+                self.subTest(name),
+                patch(_sp3a5i_MODULE + ".show_warning") as warning,
+                patch(_sp3a5i_MODULE + ".show_error") as error,
+            ):
+                coordinator = self._stubbed()
+                _sp3a5i_stub(coordinator, "_tell_refused_access_save")
+                coordinator.save_or_reload = lambda *_args, **_kwargs: None
+                getattr(coordinator, name)(*args)
+                self.assertEqual(
+                    coordinator.log[-1], ("load_bid_layers_sidebar", (), {})
+                )
+                names = _sp3a5i_names(coordinator)
+                self.assertEqual(names.count("load_bid_layers_sidebar"), 1)
+                self.assertNotIn("_tell_refused_access_save", names)
+                warning.assert_not_called()
+                error.assert_not_called()
+
+
+class DirectPageSaveResultTests(unittest.TestCase):
+    """What an Access page save tells for each result, and after an uncertain save."""
+
+    BID = BidRef("a.mdb", "bid-1")
+
+    def _coordinator(self, result):
+        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator.log = []
+        coordinator.main_window = object()
+        coordinator.ui_state_manager = SimpleNamespace(
+            active_page_uid="p1", get_selected_bid_ref=lambda: self.BID
+        )
+        coordinator.ui_access_manager = SimpleNamespace(
+            is_allowed=lambda _feature: True
+        )
+        coordinator.project_data = SimpleNamespace(
+            get_page=lambda uid: Page(uid=uid, name=uid)
+        )
+        coordinator._project_write_service = SimpleNamespace(
+            queue_page_setting_if_sql=lambda *_args, **_kwargs: None,
+            uses_sql_collaboration_mutations=lambda _file_path: False,
+        )
+        coordinator.save_or_reload = lambda *_args, **_kwargs: result
+        for name, value in (
+            ("_save_current_page_view_state", None),
+            ("_flush_deferred_for_file", True),
+            ("_flush_or_tell_lost_change", True),
+            ("_stage_selection_after_page_delete", True),
+            ("_page_setting_uids", ["p1"]),
+            ("_update_settings_bar", None),
+            ("_clear_staged_takeoff_restore", None),
+            ("_tell_refused_access_save", None),
+        ):
+            _sp3a5i_stub(coordinator, name, value)
+        return coordinator
+
+    def _told(self, coordinator):
+        return [
+            entry[1]
+            for entry in coordinator.log
+            if entry[0] == "_tell_refused_access_save"
+        ]
+
+    def test_a_rotated_page_or_changed_overlay_tells_what_happened(self):
+        refused = [(self.BID, ("page", "p1"))]
+        for change in (
+            lambda c: c._adjust_current_page_image(rotation_delta=90),
+            lambda c: c._save_page_overlay_image("a.mdb", "p1", "plan.png"),
+        ):
+            for label, result, warnings, told in (
+                ("saved", WriteReloadResult(None, True, True), 0, []),
+                ("not read again", WriteReloadResult(None, True, False), 1, []),
+                ("refused", WriteReloadResult(None, False, False), 0, refused),
+                ("uncertain", None, 0, []),
+            ):
+                with (
+                    self.subTest(label),
+                    patch(_sp3a5i_MODULE + ".show_warning") as warning,
+                ):
+                    coordinator = self._coordinator(result)
+                    change(coordinator)
+                    self.assertEqual(self._told(coordinator), told)
+                    self.assertEqual(
+                        warning.call_args_list,
+                        [
+                            call(
+                                coordinator.main_window,
+                                UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR,
+                                UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_CHANGE_WAS_SAVED_BUT_THE,
+                            )
+                        ]
+                        * warnings,
+                    )
+
+    def test_the_adjust_images_window_closes_only_after_a_save(self):
+        settings = SimpleNamespace(
+            apply_to_all_pages=False,
+            rotation=0,
+            flip_x=False,
+            flip_y=False,
+            invert=False,
+            bitonal=False,
+        )
+        for label, result, closes, warnings in (
+            ("uncertain", True, True, 0),
+            ("saved", WriteReloadResult(None, True, True), True, 0),
+            ("not read again", WriteReloadResult(None, True, False), True, 1),
+            ("refused", WriteReloadResult(None, False, False), False, 0),
+        ):
+            with (
+                self.subTest(label),
+                patch(_sp3a5i_MODULE + ".show_warning") as warning,
+            ):
+                coordinator = self._coordinator(result)
+                page = Page(uid="p1", name="p1")
+                coordinator.project_data.get_page = lambda _uid, page=page: page
+                saved = coordinator._save_image_adjustments(
+                    self.BID, "p1", page, settings
+                )
+                self.assertIs(saved, closes)
+                self.assertEqual(warning.call_count, warnings)
+
+    def test_an_uncertain_page_scale_save_shows_the_scale_again_once(self):
+        coordinator = self._coordinator(None)
+        coordinator._on_page_scale_changed("a.mdb", "p1", 2.0, 3.0)
+        self.assertEqual(
+            [entry for entry in coordinator.log if entry[0] == "_update_settings_bar"],
+            [("_update_settings_bar", ("p1",), {})],
+        )
+        self.assertEqual(self._told(coordinator), [])
+
+    def test_an_uncertain_page_delete_forgets_the_staged_selection(self):
+        coordinator = self._coordinator(None)
+        coordinator._execute_page_delete(self.BID, "p1", False)
+        self.assertEqual(coordinator.log[-1], ("_clear_staged_takeoff_restore", (), {}))
+
+
+class TypedNameDroppedTwiceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def test_a_name_dropped_twice_is_told_in_the_same_words(self):
+        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        panel = StatusPanel()
+        self.addCleanup(delete, panel)
+        coordinator._status_panel = panel
+        coordinator._tell_typed_name_dropped()
+        first = panel.unsaved_change_label.text()
+        coordinator._tell_typed_name_dropped()
+        self.assertEqual(panel.unsaved_change_label.text(), first)
+        self.assertIn(UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING, first)
 
 
 class Sp3a5iRefuseLockedLayerWriteTests(unittest.TestCase):
@@ -38667,6 +39120,9 @@ def _sp3a5i_map_fixture(
         get_bid=lambda ref: current_owner,
         get_bid_layer_snapshot=lambda: list(coordinator.layers),
         update_layer_visibility=update_layer_visibility,
+        set_bid_layer_visibility=lambda layers: log.append(
+            ("set_bid_layer_visibility", ([layer.uid for layer in layers],), {})
+        ),
         get_layer_uids_shown_as=lambda layer_uid: [layer_uid],
         get_selected_page_uids=lambda: ["sel-1", "sel-2"],
     )
@@ -38836,6 +39292,7 @@ class Sp3a5iProjectLayerVisibilityMapTests(unittest.TestCase):
                 ("_suspend_active_layer_tool", (), {}),
                 ("project_data.update_layer_visibility", ("l1", False), {}),
                 ("project_data.update_layer_visibility", ("l2", False), {}),
+                ("set_bid_layer_visibility", (["l1", "l2"],), {}),
                 ("_update_native_page_textures", (), {}),
                 self._publish(False),
                 ("sidebar.set_layer_visibilities", ({"l1": False, "l2": False},), {}),
@@ -38844,11 +39301,7 @@ class Sp3a5iProjectLayerVisibilityMapTests(unittest.TestCase):
                     (),
                     {"update_summary": False},
                 ),
-                (
-                    "_apply_layer_visibility_to_current_plan_view",
-                    ("", False),
-                    {"changed_page_uids": ["p1", "p2"], "all_layers": True},
-                ),
+                ("_update_plan_view", ("p1",), {}),
                 ("_request_or_defer_mesh_refresh", (["sel-1", "sel-2"],), {}),
                 ("_load_condition_summary", (), {}),
                 ("_update_export_menu_state", (), {}),
@@ -38862,28 +39315,16 @@ class Sp3a5iProjectLayerVisibilityMapTests(unittest.TestCase):
         self.assertNotIn("_suspend_active_layer_tool", names)
         self.assertNotIn("sidebar.set_layer_visibilities", names)
         self.assertIn(self._publish(True), coordinator.log)
-        self.assertIn(
-            (
-                "_apply_layer_visibility_to_current_plan_view",
-                ("", True),
-                {"changed_page_uids": ["p1", "p2"], "all_layers": True},
-            ),
-            coordinator.log,
-        )
+        self.assertIn(("_update_plan_view", ("p1",), {}), coordinator.log)
         self.assertEqual(coordinator.log[-1], ("_restore_suspended_layer_tool", (), {}))
 
-    def test_single_layer_request_uses_the_in_place_plan_view_update(self):
+    def test_a_single_layer_request_reads_the_active_page_again(self):
         coordinator = _sp3a5i_map_fixture(current=(("l1", True), ("l2", True)))
         self.assertIs(self._project(coordinator, {"l1": False}), True)
-        self.assertIn(
-            (
-                "_apply_layer_visibility_to_current_plan_view",
-                ("", False),
-                {"changed_page_uids": ["p2"], "all_layers": True},
-            ),
-            coordinator.log,
+        self.assertIn(("_update_plan_view", ("p1",), {}), coordinator.log)
+        self.assertNotIn(
+            "_apply_layer_visibility_to_current_plan_view", _sp3a5i_names(coordinator)
         )
-        self.assertNotIn("_update_plan_view", _sp3a5i_names(coordinator))
         self.assertNotIn("_restore_suspended_layer_tool", _sp3a5i_names(coordinator))
 
     def test_mixed_request_reloads_the_active_page_and_suspends_and_restores(self):
@@ -40153,7 +40594,7 @@ class A1fLockRefusalAndFailureTextTests(unittest.TestCase):
         warning.assert_called_once_with(
             "window",
             "Refresh Error",
-            "The condition type was created and is shown in the list, but the rest of "
+            "The condition type was created and added to the list, but the rest of "
             "the list could not be refreshed.",
         )
 

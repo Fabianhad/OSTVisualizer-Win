@@ -105,6 +105,7 @@ from ...shared.texts import (
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_ONE_TRACED_HOLE_CROSSED_THE_OUTLINE,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_SCALE_PROPOSED_BY_THE_AI_FROM,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE_READ_SO_NOTHING,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_FILL_MAY_HAVE_CLOSED_OPENINGS,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_OUTLINE_WAS_CLOSED_ACROSS_A,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_A,
@@ -1205,7 +1206,12 @@ class AiTakeoffProposalService:
         try:
             changeset = self._proposals.get(uid)
             if changeset.status in _REPORTED_STATUSES:
-                return ok_result(self.describe(changeset), changeset.status)
+                data = self.describe(changeset)
+                if changeset.failure_code == ERROR_CONDITION_FOLDERS_UNREADABLE:
+                    data["message"] = (
+                        AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE_READ_SO_NOTHING
+                    )
+                return ok_result(data, changeset.status)
             blocked = self._apply_blocked(changeset.database_id)
             if blocked:
                 raise AiTakeoffRequestError(ERROR_SQL_APPLY_UNAVAILABLE, blocked)

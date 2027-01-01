@@ -66,6 +66,7 @@ from ost_visualizer.presentation.texts import (
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_VALID_SCALE,
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SCALE,
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SIZE,
+    PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_STORED_ANGLE,
 )
 from ost_visualizer.presentation.utils.image_show_mode import (
     SHOW_BOTH,
@@ -5344,6 +5345,42 @@ class PdfRealExportRasterBackgroundTests(unittest.TestCase):
                 self.assertFalse(
                     _overlay_export_support__near(page.rgb(20, 20), _WHITE)
                 )
+
+    def test_an_overlay_with_a_damaged_angle_is_left_out_with_that_reason(self):
+        angle = PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_STORED_ANGLE
+        scale = PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SCALE
+        placed = (72.0, 0.0, 72.0, 72.0)
+        no_size = (0.0, 0.0, 0.0, 0.0)
+        for overlay in ("overlay.tif", "main.pdf"):
+            for changes, message in (
+                ({"overlay_rotation": math.nan}, angle),
+                ({"overlay_rotation": -math.inf}, angle),
+                ({"deskew_rotation_overlay": math.nan}, angle),
+                ({"deskew_rotation_overlay": math.inf}, angle),
+                ({"overlay_rotation": math.nan, "overlay_rect": no_size}, angle),
+                ({"overlay_rotation": math.nan, "scale_factor1": 0.0}, scale),
+            ):
+                with self.subTest(overlay=overlay, changes=changes):
+                    result = self.run_export(
+                        image_path="main.pdf",
+                        overlay_image_path=overlay,
+                        image_show_mode=SHOW_BOTH,
+                        **{"overlay_rect": placed, **changes},
+                    )
+                    self.assertTrue(result.success, result.error_message)
+                    self.assertEqual(
+                        result.left_out_overlays, (message.format(page_name="A"),)
+                    )
+                    self.assertEqual(result.warnings, ())
+                    page = _overlay_export_support__render_pdf_page(
+                        self.dir / "out.pdf", 2.0
+                    )
+                    self.assertFalse(
+                        _overlay_export_support__near(page.rgb(20, 20), _WHITE)
+                    )
+                    self.assertTrue(
+                        _overlay_export_support__near(page.rgb(180, 30), _WHITE)
+                    )
 
     def test_an_overlay_that_is_not_shown_with_the_drawing_is_not_reported(self):
         for changes in (

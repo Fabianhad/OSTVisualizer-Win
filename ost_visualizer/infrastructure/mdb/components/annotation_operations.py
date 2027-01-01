@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 
 from ....application.dtos.insert_annotation_spec_dto import InsertAnnotationSpec
 from ....application.dtos.paste_ref_remap_dto import PasteRefRemap
@@ -12,6 +13,12 @@ from ....domain.entities.annotation import (
     ANNOTATION_TYPE_LINE,
     ANNOTATION_TYPE_NAMED_VIEW,
     ANNOTATION_TYPE_TEXT,
+)
+from ....domain.entities.layer import (
+    ANNOTATION_LAYER_NAME,
+    BidLayer,
+    merge_layers_for_bid,
+    normalize_layer_name,
 )
 from ....domain.entities.named_view import normalize_named_view_position
 from ....domain.services.annotation_text_storage import ANNOTATION_TEXT_ENCODING
@@ -28,10 +35,12 @@ from ...database.bid_owned_identity import (
 )
 from ...database.sql_text import bracketed
 from ...errors import unsupported_annotation_type
+from ...parsers.utils.parser import decode_value
 from .constants import TAKEOFF_ANNOTATION_REFERENCE_COLUMNS, hex_to_color_int
 from .identity_allocation import AccessIdentityAllocationMixin
 from .serialization import encode_annotation_text, serialize_position_for_table
 
+_BID_LAYERS_SQL = "SELECT [UID], [Name], {columns} FROM {table_sql} WHERE [BidUID]=?"
 _SAVE_ANNOTATION_POSITIONS_SQL = "UPDATE {table} SET [Position]=? WHERE [UID]=?"
 _SAVE_ANNOTATION_TEXT_PROPERTIES_UPDATE_SQL = (
     "UPDATE {table} SET [Name]=? WHERE [UID]=?"
@@ -350,6 +359,60 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
         if isinstance(color, str):
             return hex_to_color_int(color)
         return int(color or 0)
+
+    def with_existing_layers(
+        self, db_path: str, bid_uid: str, specs: Sequence[InsertAnnotationSpec]
+    ) -> list[InsertAnnotationSpec]:
+        if not any(spec.is_restored and spec.layer_uid for spec in specs):
+            return list(specs)
+        with self._connection(db_path) as conn:
+            schema = self._schema(conn)
+            layers = self._layers_of_bid(conn.cursor(), schema, bid_uid)
+            existing = {layer.uid for layer in layers}
+            annotation_layer_uid = next(
+                (
+                    layer.uid
+                    for layer in merge_layers_for_bid(layers)
+                    if normalize_layer_name(layer.name) == ANNOTATION_LAYER_NAME
+                ),
+                "",
+            )
+            return [
+                replace(spec, layer_uid=annotation_layer_uid)
+                if spec.is_restored
+                and spec.layer_uid
+                and str(spec.layer_uid) not in existing
+                and schema.column_exists(
+                    self._ANNOTATION_TABLE[spec.annotation_type], "BidLayerUID"
+                )
+                else spec
+                for spec in specs
+            ]
+
+    def _layers_of_bid(self, cursor, schema, bid_uid: str) -> list[BidLayer]:
+        if schema.optional_table_missing("BidLayers"):
+            return []
+        cursor.execute(
+            _BID_LAYERS_SQL.format(
+                columns=", ".join(
+                    schema.optional_column("BidLayers", column, "0")
+                    for column in ("Sequence", "IsTemplate")
+                ),
+                table_sql=self._held_rows_table_sql("BidLayers"),
+            ),
+            int(bid_uid),
+        )
+        return [
+            BidLayer(
+                uid=str(uid),
+                bid_uid=str(bid_uid),
+                name=decode_value(name),
+                show=True,
+                sequence=int(sequence or 0),
+                is_template=bool(is_template),
+            )
+            for uid, name, sequence, is_template in cursor.fetchall()
+        ]
 
     def insert_annotations(
         self,

@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol
 
 from ...domain.dtos.raw_bid_data_dto import RawBidData
@@ -6,6 +6,7 @@ from ...domain.entities.area import BidAreaChangeset
 from ..dtos.create_condition_spec_dto import CreateConditionSpec
 from ..dtos.insert_annotation_spec_dto import InsertAnnotationSpec
 from ..dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
+from ..dtos.left_out_notes_dto import LeftOutNotes
 from ..dtos.paste_ref_remap_dto import PasteRefRemap
 from ..dtos.removed_takeoff_rows_dto import RemovedTakeoffRows
 from ..dtos.update_condition_dto import UpdateConditionDto
@@ -24,7 +25,9 @@ class IMdbWriter(Protocol):
         orig_project_uid: str | None = None,
     ) -> bool: ...
     def orphan_bids(self, db_path: str, bid_uids: list[str]) -> bool: ...
-    def duplicate_bid(self, db_path: str, bid_uid: str) -> str | None: ...
+    def duplicate_bid(
+        self, db_path: str, bid_uid: str, left_out_notes: LeftOutNotes | None = None
+    ) -> str | None: ...
     def create_bid(
         self, db_path: str, project_uid: str | None, updates: dict[str, Any]
     ) -> str | None: ...
@@ -118,7 +121,7 @@ class IMdbWriter(Protocol):
         removed: RemovedTakeoffRows,
         restored_uids: Mapping[str, str],
         moved_uids: Mapping[str, str],
-    ) -> None: ...
+    ) -> int: ...
     def save_annotation_positions(
         self, db_path: str, positions: list[tuple[str, str, list[float]]]
     ) -> bool: ...
@@ -134,6 +137,9 @@ class IMdbWriter(Protocol):
         bid_uid: str,
         takeoff_specs: list[InsertTakeoffSpec],
     ) -> list[str]: ...
+    def with_existing_layers(
+        self, db_path: str, bid_uid: str, specs: Sequence[InsertAnnotationSpec]
+    ) -> list[InsertAnnotationSpec]: ...
     def insert_annotations(
         self,
         db_path: str,
@@ -222,9 +228,11 @@ class IMdbWriter(Protocol):
     def swap_default_layer_sequence(
         self, db_path: str, layer_uid_a: str, layer_uid_b: str
     ) -> bool: ...
-    def update_layer_name(self, db_path: str, layer_uid: str, name: str) -> bool: ...
+    def update_layer_name(
+        self, db_path: str, layer_uid: str, name: str, shown_name: str | None = None
+    ) -> bool: ...
     def update_default_layer_name(
-        self, db_path: str, layer_uid: str, name: str
+        self, db_path: str, layer_uid: str, name: str, shown_name: str | None = None
     ) -> bool: ...
     def save_employees(
         self, db_path: str, changes: dict[str, Any]

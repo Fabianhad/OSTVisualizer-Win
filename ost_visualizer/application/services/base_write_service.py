@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ...domain.services.project_data_service import ProjectDataService
 from ...shared.texts import (
     BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_EDITING_IS,
     BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_ITS_RESOURCE,
@@ -23,7 +24,11 @@ from ..dtos.collaboration_dtos import (
     lock_holder_message,
     requests_placer_locks,
 )
-from ..dtos.collaboration_resource_catalog import CollaborationResourceType
+from ..dtos.collaboration_resource_catalog import (
+    CollaborationResourceType,
+    resource_definition,
+)
+from ..dtos.known_entry import KnownEntry
 from ..events.app_events import AppEvents
 from ..interfaces.i_database_mutation_executor import (
     DatabaseWriteError,
@@ -98,6 +103,7 @@ class BaseWriteService:
         image_sources_unchanged: bool = False,
         mesh_scene_unchanged: bool = False,
         page_scale_uids: tuple[str, ...] = (),
+        external_change: bool = False,
     ) -> bool:
         if not self.reload_database(file_path):
             return False
@@ -106,6 +112,7 @@ class BaseWriteService:
             image_sources_unchanged=image_sources_unchanged,
             mesh_scene_unchanged=mesh_scene_unchanged,
             page_scale_uids=page_scale_uids,
+            external_change=external_change,
         )
         return True
 
@@ -123,14 +130,40 @@ class BaseWriteService:
         image_sources_unchanged: bool = False,
         mesh_scene_unchanged: bool = False,
         page_scale_uids: tuple[str, ...] = (),
+        external_change: bool = False,
     ) -> None:
+        # Waiting settings and Undo steps of a replaced bid must not reach the new one.
+        options = {"external_change": True} if external_change else {}
         self._event_bus.publish(
             AppEvents.DATABASE_REFRESHED,
             file_path=file_path,
             image_sources_unchanged=image_sources_unchanged,
             mesh_scene_unchanged=mesh_scene_unchanged,
             page_scale_uids=page_scale_uids,
+            **options,
         )
+
+
+def _listed_entry(resource: ResourceRef) -> tuple[str, str] | None:
+    if resource_definition(resource.resource_type).bid_scoped:
+        bid_uid = (
+            resource.resource_id
+            if resource.resource_type == CollaborationResourceType.BID.value
+            else resource.bid_uid
+        )
+        if bid_uid is None:
+            return None
+        return CollaborationResourceType.BID.value, str(bid_uid)
+    if (
+        resource.resource_type
+        in (
+            CollaborationResourceType.PROJECT.value,
+            CollaborationResourceType.PROJECT_BIDS.value,
+        )
+        and resource.resource_id != "orphan"
+    ):
+        return CollaborationResourceType.PROJECT.value, resource.resource_id
+    return None
 
 
 class DatabaseMutationWriteService(BaseWriteService):
@@ -142,6 +175,7 @@ class DatabaseMutationWriteService(BaseWriteService):
         session_registry: IDatabaseSessionRegistry,
         concurrency_tokens: DatabaseConcurrencyTokenService,
         database_capability_service: DatabaseCapabilityService,
+        project_data: ProjectDataService,
         logger: logging.Logger | None = None,
     ) -> None:
         super().__init__(reload_database, event_bus, logger)
@@ -149,6 +183,7 @@ class DatabaseMutationWriteService(BaseWriteService):
         self._session_registry = session_registry
         self._concurrency_tokens = concurrency_tokens
         self._database_capability_service = database_capability_service
+        self._project_data = project_data
 
     def _execute_database_mutation(
         self,
@@ -224,6 +259,22 @@ class DatabaseMutationWriteService(BaseWriteService):
             ", ".join(f"{item.resource_type} {item.resource_id}" for item in resources),
             shared_user_text(error)
             or (driver_error.args[0] if driver_error and driver_error.args else ""),
+        )
+
+    def _known_entries(
+        self, database_id: str, resources: tuple[ResourceRef, ...]
+    ) -> tuple[KnownEntry, ...]:
+        return tuple(
+            KnownEntry(
+                kind,
+                uid,
+                self._project_data.find_listed_name(
+                    database_id,
+                    uid,
+                    is_project=kind == CollaborationResourceType.PROJECT.value,
+                ),
+            )
+            for kind, uid in dict.fromkeys(filter(None, map(_listed_entry, resources)))
         )
 
     def _known_dependencies(
@@ -352,6 +403,8 @@ class DatabaseMutationWriteService(BaseWriteService):
                 tuple(sorted(set(guards.required_existing) - set(admitted.resources))),
             ),
             lock_created_items=requests_placer_locks(admitted.mutation_type),
+            known_entries=self._known_entries(database_id, resources),
+            listed_in=self._project_data.find_listed_file(database_id),
         )
 
         try:
@@ -365,6 +418,10 @@ class DatabaseMutationWriteService(BaseWriteService):
                 operation_id=operation_id,
                 outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
                 failure_reason=str(exc),
+            )
+        if result.outcome_status == MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN:
+            self._concurrency_tokens.keep_unanswered_checks(
+                database_id, operation_id, expected_versions
             )
         if result.outcome_status == MutationOutcomeStatus.COMMITTED:
             if expected_versions and result.resulting_versions:

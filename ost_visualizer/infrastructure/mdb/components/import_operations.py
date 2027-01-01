@@ -97,7 +97,7 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
         except Exception as exc:
             if commit_started and isinstance(exc, pyodbc.Error):
                 raise self._failed_commit(db_path, exc) from None
-            self.logger.exception("Failed to write imported OST data to %s", db_path)
+            self._log_failed_import(db_path, exc)
             return False
 
     def _get_max_uid(self, connection: ConnectionWrapper) -> int:
@@ -433,13 +433,20 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
                     self._log_failed_row_insert(table, row, exc)
                     raise
 
+    def _log_failed_import(self, db_path: str, error: Exception) -> None:
+        self.logger.error(
+            "Failed to write imported OST data to %s: %s",
+            db_path,
+            type(error).__name__,
+        )
+
     def _log_failed_row_insert(self, table: str, row: dict, error: Exception) -> None:
         self.logger.error(
             "Failed inserting into [%s], row_uid=%s, columns=%s, error=%s",
             table,
             row.get("UID", ""),
             sorted(row.keys()),
-            error,
+            type(error).__name__,
         )
 
     def _load_existing_uid_candidates_by_column(

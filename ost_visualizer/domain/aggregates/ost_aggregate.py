@@ -50,6 +50,7 @@ class OstAggregate:
         self.current_bid_ref: BidRef | None = None
         self.current_bid: Bid | None = None
         self.current_bid_locked: bool = False
+        self.replaced_bid_name: str | None = None
         self.last_selected_page_uid: str | None = None
 
     @property
@@ -57,7 +58,22 @@ class OstAggregate:
         return self.current_bid_ref.file_path if self.current_bid_ref else None
 
     def set_hierarchy(self, data: HierarchyData) -> None:
+        before = self._open_bid_info()
         self._hierarchy_manager.set_hierarchy(data)
+        after = self._open_bid_info()
+        if (
+            self.replaced_bid_name is None
+            and before is not None
+            and after is not None
+            and before.guid != after.guid
+        ):
+            # Undo steps and waiting settings still belong to the bid of the old name.
+            self.replaced_bid_name = before.name
+
+    def _open_bid_info(self) -> HierarchyBidInfo | None:
+        if self.current_bid_ref is None:
+            return None
+        return self.find_bid_info(self.current_bid_ref)
 
     def get_hierarchy_data(self) -> HierarchyData:
         return self._hierarchy_manager.data
@@ -150,5 +166,6 @@ class OstAggregate:
         self.current_bid_ref = None
         self.current_bid = None
         self.current_bid_locked = False
+        self.replaced_bid_name = None
         self.last_selected_page_uid = None
         self._page_selection.clear()

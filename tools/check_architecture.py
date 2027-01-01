@@ -534,6 +534,17 @@ def cmake_destination_problems(text: str) -> list:
                 f"{target} is copied to {destination}, expected "
                 f"{PYD_ALLOWED_DIRS.get(target)}"
             )
+    listed = modules & set(PYD_ALLOWED_DIRS)
+    installed = {
+        target
+        for target, body in _INSTALL_RE.findall(text)
+        if _DESTINATION_RE.search(body)
+    }
+    copied = {target for _destination, target in _COPY_RE.findall(text)}
+    problems.extend(
+        f"{module} has no install step" for module in sorted(listed - installed)
+    )
+    problems.extend(f"{module} has no copy step" for module in sorted(listed - copied))
     return problems
 
 

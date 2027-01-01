@@ -198,6 +198,16 @@ class ConditionQuantityServiceExactTests(unittest.TestCase):
         self.assertEqual(result["a"][0], 5.0)
         self.assertEqual(result["b"][0], 9.0)
 
+    def test_a_takeoff_of_a_missing_condition_keeps_the_conditions_after_it(self):
+        takeoffs = [
+            Takeoff(uid="1", condition_uid="gone", position=[0, 0, 9, 0, 9, 9, 0, 9]),
+            Takeoff(uid="2", condition_uid="a", position=[0, 0, 2, 0, 2, 2, 0, 2]),
+        ]
+        self.assertEqual(
+            compute_page_quantities({"a": self.area_condition()}, takeoffs),
+            {"a": (4.0, 4.0, 1.0)},
+        )
+
     def test_only_condition_filter_limits_takeoffs_and_prepopulates_zero_for_known_conditions_only(
         self,
     ):
@@ -381,6 +391,30 @@ class ConditionQuantityServiceExactTests(unittest.TestCase):
         self.assertAlmostEqual(
             compute_page_quantities({"a": condition}, [parent, same_page])["a"][0], 0.75
         )
+
+    def test_a_hole_after_an_ignored_child_is_still_subtracted(self):
+        parent = Takeoff(
+            uid="p",
+            condition_uid="a",
+            page_uid="pg",
+            position=[0, 0, 10, 0, 10, 10, 0, 10],
+        )
+        hole = Takeoff(
+            uid="h",
+            condition_uid="a",
+            page_uid="pg",
+            parent_uid="p",
+            position=[0, 0, 2, 0, 2, 2, 0, 2],
+        )
+        for reason, ignored in (
+            ("other page", replace(hole, uid="x", page_uid="other")),
+            ("missing condition", replace(hole, uid="x", condition_uid="gone")),
+        ):
+            with self.subTest(reason=reason):
+                result = compute_page_quantities(
+                    {"a": self.area_condition()}, [parent, ignored, hole]
+                )
+                self.assertEqual(result["a"][0], 96.0)
 
     def test_an_area_child_without_geometry_does_not_subtract(self):
         parent = Takeoff(

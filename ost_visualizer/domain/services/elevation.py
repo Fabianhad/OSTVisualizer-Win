@@ -6,7 +6,7 @@ from math import isfinite
 from ..dtos.raw_bid_data_dto import RawBidData
 from ..entities.condition import Condition
 from .dimension_format_service import inches_to_display
-from .elevation_text import is_strippable_elevation_text
+from .elevation_text import is_elevation_text
 
 
 @dataclass
@@ -123,7 +123,7 @@ def strip_elevation_suffix(name: str) -> str:
     parts = parse_elevation(name)
     if not name[len(parts.base_name) :].startswith(_EXPLICIT_MARKERS):
         return name
-    if not is_strippable_elevation_text(_unescaped(parts.value).strip()):
+    if not is_elevation_text(_unescaped(parts.value).strip()):
         return name
     base_name = parts.base_name.rstrip()
     return base_name or name

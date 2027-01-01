@@ -142,6 +142,7 @@ from ...utils.annotation_defaults import (
 )
 from ...utils.annotation_paste import position_paste_anchor
 from ...utils.annotation_style_controls import TEXT_FONT_SIZES
+from ...utils.annotation_text_refusal import show_blank_annotation_text
 from ...utils.color_swatch import rounded_color_swatch
 from ...utils.image_show_mode import SHOW_BOTH
 from ...utils.keyword_options import reject_unknown_options
@@ -1693,7 +1694,7 @@ class TakeoffPlanView(
             and self._editing_text_annotation_uid != uid
         ):
             self._finish_text_annotation_edit(commit=True)
-        self._discard_blank_drafts(uid)
+        self._discard_unsaved_drafts(uid)
         was_inactive = self._editing_text_annotation_uid is None
         if not self._select_text_annotation_label(uid):
             return False
@@ -1756,7 +1757,7 @@ class TakeoffPlanView(
         self._finish_named_view_rename(commit=True)
         if self._editing_text_annotation_uid is not None:
             self._finish_text_annotation_edit(commit=True)
-        self._discard_blank_drafts()
+        self._discard_unsaved_drafts()
         self._remove_text_annotation_draft()
         props = text_annotation_properties()
         color = int_color_to_hex(int(props["FontColor"]))
@@ -1865,24 +1866,12 @@ class TakeoffPlanView(
         self._draft_text_annotation_uid = None
         self.clear_selection_items()
 
-    def _discard_blank_drafts(self, kept_uid: str | None = None) -> None:
-        drafts = (
-            (
-                self._draft_text_annotation_uid,
-                self._text_annotation_item,
-                self._remove_text_annotation_draft,
-            ),
-            (
-                self._draft_named_view_uid,
-                self._named_view_label_item,
-                self._remove_named_view_draft,
-            ),
-        )
-        for uid, item_of, remove in drafts:
-            if uid is None or uid == kept_uid:
-                continue
-            item = item_of(uid)
-            if item is None or not item.toPlainText().strip():
+    def _discard_unsaved_drafts(self, kept_uid: str | None = None) -> None:
+        for uid, remove in (
+            (self._draft_text_annotation_uid, self._remove_text_annotation_draft),
+            (self._draft_named_view_uid, self._remove_named_view_draft),
+        ):
+            if uid not in (None, kept_uid):
                 remove()
                 self.update_selection_visuals()
 
@@ -1986,7 +1975,7 @@ class TakeoffPlanView(
             and self._editing_named_view_uid != uid
         ):
             self._finish_named_view_rename(commit=True)
-        self._discard_blank_drafts(uid)
+        self._discard_unsaved_drafts(uid)
         item = self._named_view_label_item(uid)
         ann = self._current_annotations.get(uid)
         if item is None or ann is None or not ann.is_namedview:
@@ -2099,6 +2088,7 @@ class TakeoffPlanView(
         ann = self._current_annotations.get(uid)
         error: Exception | None = None
         draft_payload: tuple[list[float], str, dict[str, object]] | None = None
+        blank_refused = False
         self._finishing_text_annotation_edit = True
         try:
             if item is not None:
@@ -2121,6 +2111,7 @@ class TakeoffPlanView(
                         except Exception as exc:
                             error = exc
                     elif not text.strip():
+                        blank_refused = bool(self._editing_text_original.strip())
                         item.setPlainText(self._editing_text_original)
                     else:
                         try:
@@ -2146,6 +2137,8 @@ class TakeoffPlanView(
             self.text_annotation_created.emit(position, page_uid, properties)
         if error is not None:
             raise error
+        if blank_refused and not self._is_cleaning_up:
+            show_blank_annotation_text(self)
 
     def _finish_named_view_rename(self, commit: bool) -> None:
         if self._finishing_named_view_rename or self._editing_named_view_uid is None:
@@ -2925,6 +2918,8 @@ class TakeoffPlanView(
         self,
         show: bool,
         conditions: dict[str, Condition] | None = None,
+        *,
+        annotations_without_a_layer: bool,
     ) -> bool:
         if self._current_bid_page_uid is None:
             return False
@@ -2952,7 +2947,9 @@ class TakeoffPlanView(
             if condition is not None:
                 self._apply_uid_items_visibility(uid)
         for uid, annotation in self._current_annotations.items():
-            annotation.visible = bool(show)
+            annotation.visible = bool(
+                show if annotation.layer_uid else annotations_without_a_layer
+            )
             self._apply_uid_items_visibility(uid)
         self.update_selection_visuals()
         self._update_scene_rect()
@@ -3052,6 +3049,8 @@ class TakeoffPlanView(
             scene_items.append(self._background_item)
         if self._white_canvas_item is not None:
             scene_items.append(self._white_canvas_item)
+        if self._overlay_align_active:
+            scene_items.append(self._overlay_move_preview_base_item)
         scene_items.extend(self._takeoff_items)
         scene_items.extend(item for item, _ in self._hotlink_items)
         for item in scene_items:
@@ -4641,9 +4640,12 @@ class TakeoffPlanView(
         self._overlay_move_anchor_scene = None
         self._overlay_move_drag_start_rect = None
         self._overlay_move_dragging = False
+        aligning = self._overlay_align_active
         self._clear_overlay_align_state()
         self._remove_overlay_move_handle()
         self._clear_overlay_move_preview_visuals(restore_normal=True)
+        if aligning:
+            self._update_scene_rect()
         if self._cursor_mode in (
             CURSOR_MODE_MOVE_OVERLAY,
             CURSOR_MODE_MOVE_OVERLAY_HANDLE,
@@ -5102,6 +5104,8 @@ class TakeoffPlanView(
         self._scene.addItem(item)
         self._overlay_move_preview_base_item = item
         self._apply_overlay_move_preview_page_transform()
+        if self._overlay_align_active:
+            self._update_scene_rect()
         self._activate_overlay_move_preview_visuals()
 
     def _overlay_move_overlay_render_scale(self) -> float:
@@ -5375,7 +5379,7 @@ class TakeoffPlanView(
             or self._overlay_move_drag_start_rect is None
         ):
             return
-        frame = page.overlay_frame()
+        frame = self._overlay_frame(page)
         start_x, start_y = self._overlay_page_point(self._overlay_move_anchor_scene)
         end_x, end_y = self._overlay_page_point(scene_pos)
         delta = frame.canvas_point_to_overlay_rect_units(

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
 
+from ...application.dtos.name_changed_error import NameChangedError
 from ...application.utils.user_text import user_error_message
 from ...domain.entities.cdn_type import CdnType
 from ...domain.services.file_error_reasons import user_failure_message
@@ -36,11 +37,13 @@ from ..texts import (
     CONDITION_TYPES_DIALOG_TITLE_DUPLICATE_CONDITION_TYPE,
     MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
 )
+from ..utils.changed_name import tell_changed_name
 from ..utils.condition_tree_style import apply_tree_indentation
 from ..utils.dialog import save_result_succeeded
 from ..utils.messagebox import confirm_multi_delete, show_warning
 from ..utils.persistent_header import PersistentHeaderController
 from ..utils.tree_widget import set_tree_item_row_height
+from ..utils.uncertain_save import is_uncertain_save
 from ..utils.windows import PersistentDialogWindowState
 
 _DIALOG_WINDOW_STATE_KEY = "condition_types"
@@ -84,6 +87,7 @@ class ConditionTypesDialog(QtWidgets.QDialog):
         self._reload_fn = callbacks.reload_fn
         self._selected_name: str = ""
         self._selected_uid: str = ""
+        self._closing_failure: Exception | None = None
         self._has_license: bool = has_license
         self._interactive_requested: bool = has_license
         self._is_interactive: bool = has_license
@@ -390,6 +394,10 @@ class ConditionTypesDialog(QtWidgets.QDialog):
             return
         try:
             result = self._save_fn(changes)
+        except NameChangedError as error:
+            tell_changed_name(self, CONDITION_TYPES_DIALOG_TITLE_CONDITION_TYPES, error)
+            self._reload_items(select_uid=uid)
+            return
         except Exception as exc:
             self._set_item_text(item, original)
             show_warning(
@@ -400,6 +408,7 @@ class ConditionTypesDialog(QtWidgets.QDialog):
                 ),
                 exc,
             )
+            self._close_if_uncertain(exc)
             return
         if not save_result_succeeded(result):
             self._set_item_text(item, original)
@@ -479,6 +488,7 @@ class ConditionTypesDialog(QtWidgets.QDialog):
                 ),
                 exc,
             )
+            self._close_if_uncertain(exc)
             return False
         new_uid = (result or {}).get(temp_uid)
         if not new_uid:
@@ -564,6 +574,7 @@ class ConditionTypesDialog(QtWidgets.QDialog):
                 ),
                 exc,
             )
+            self._close_if_uncertain(exc)
             return
         if not save_result_succeeded(result):
             show_warning(
@@ -686,6 +697,14 @@ class ConditionTypesDialog(QtWidgets.QDialog):
 
     def selected_uid(self) -> str:
         return self._selected_uid
+
+    def closing_failure(self) -> Exception | None:
+        return self._closing_failure
+
+    def _close_if_uncertain(self, failure: Exception) -> None:
+        if is_uncertain_save(failure):
+            self._closing_failure = failure
+            self.reject()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

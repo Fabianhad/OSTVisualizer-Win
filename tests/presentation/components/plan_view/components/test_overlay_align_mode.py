@@ -30,6 +30,9 @@ from ost_visualizer.domain.services.overlay_alignment import (
     solve_overlay_alignment,
 )
 from ost_visualizer.presentation import texts
+from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
+    ImageBackgroundItem,
+)
 from ost_visualizer.presentation.components.plan_view.components.overlay_align_mode import (
     AlignmentMarkerItem,
 )
@@ -488,6 +491,40 @@ class RejectionTests(_AlignFixture):
                 )
                 self.assertTrue(view.add_overlay_alignment_point(inside))
                 self.assertEqual(len(view._complete_overlay_align_pairs()), 1)
+
+    def test_the_whole_drawing_shown_for_an_overlay_alone_takes_points(self):
+        for width, height, inside, outside in (
+            (612.0, 900.0, (600.0, 890.0), (600.0, 902.0)),
+            (612.0, 900.0, (600.0, 890.0), (614.0, 890.0)),
+            (700.0, 792.0, (690.0, 780.0), (702.0, 780.0)),
+            (612.0, 600.0, (600.0, 780.0), (600.0, 794.0)),
+        ):
+            with self.subTest(size=(width, height), outside=outside):
+                view, _ = self._view(_page(image_show_mode=SHOW_OVERLAY))
+                view._ensure_page_canvas(612.0 * 2.0, 792.0 * 2.0)
+                self.assertTrue(view.start_overlay_alignment())
+                view._overlay_move_preview_base_item = ImageBackgroundItem(
+                    QImage(1, 1, QImage.Format.Format_RGB32), width * 2.0, height * 2.0
+                )
+                view.add_overlay_alignment_point((500.0, 700.0))
+                self.assertFalse(view.add_overlay_alignment_point(outside))
+                self.assertIn(
+                    texts.PLAN_VIEW_ALIGN_MESSAGE_POINT_OUTSIDE_THE_DRAWING,
+                    view.overlay_alignment_status_text(),
+                )
+                self.assertTrue(view.add_overlay_alignment_point(inside))
+                self.assertEqual(len(view._complete_overlay_align_pairs()), 1)
+
+    def test_a_deleted_drawing_leaves_the_page_to_take_points(self):
+        view, _ = self._start(_page(image_show_mode=SHOW_OVERLAY))
+        drawing = ImageBackgroundItem(
+            QImage(1, 1, QImage.Format.Format_RGB32), 1224.0, 1800.0
+        )
+        view._overlay_move_preview_base_item = drawing
+        delete(drawing)
+        view.add_overlay_alignment_point((500.0, 700.0))
+        self.assertFalse(view.add_overlay_alignment_point((600.0, 890.0)))
+        self.assertTrue(view.add_overlay_alignment_point((600.0, 780.0)))
 
     def test_a_rejected_pair_is_dropped_and_the_last_good_preview_stays(self):
         view, _ = self._start()

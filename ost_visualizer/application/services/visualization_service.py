@@ -15,6 +15,7 @@ from ..dtos.mesh_geometry_dto import (
 )
 from ..events.app_events import AppEvents
 from ..interfaces.i_database_descriptor_registry import IDatabaseDescriptorRegistry
+from ..interfaces.i_page_size_provider import IPageSizeProvider
 from ..interfaces.i_thread_callback_bridge import IThreadCallbackBridge
 from ..interfaces.i_thread_scene_notifier import IThreadSceneNotifier
 from ..interfaces.i_transaction_monitor import ITransactionMonitor
@@ -46,6 +47,7 @@ class VisualizationService:
         self._callback_bridge = callback_bridge
         self._visualization_provider = visualization_provider
         self._mesh_generator = visualization_provider.get_mesh_generator()
+        self._page_size_provider: IPageSizeProvider | None = None
         self._scene_notifier = scene_notifier
         self._scene_notifier.set_handlers(
             on_scene_ready=self._on_scene_ready,
@@ -64,6 +66,9 @@ class VisualizationService:
             target=self._mesh_worker_loop, daemon=True, name="MeshGenerationWorker"
         )
         self._mesh_worker.start()
+
+    def set_page_size_provider(self, provider: IPageSizeProvider) -> None:
+        self._page_size_provider = provider
 
     def cancel_mesh_view_refresh(self) -> None:
         with self._mesh_generation_lock:
@@ -158,14 +163,19 @@ class VisualizationService:
             page = self.project_data.get_page(page_uid)
             if page is None:
                 continue
+            width, height = page.width_pts, page.height_pts
+            if page.takes_size_from_drawing:
+                width, height = self._page_size_provider.get_page_size(
+                    page.image_path, page.page_index
+                )
             page_infos[page_uid] = {
                 "scale_factor1": float(page.scale_factor1 or 1.0),
                 "scale_factor2": float(page.scale_factor2 or 1.0),
                 "rotation": int(page.rotation or 0),
                 "flip_x": bool(page.flip_x),
                 "flip_y": bool(page.flip_y),
-                "width": float(page.width_pts or 0.0),
-                "height": float(page.height_pts or 0.0),
+                "width": float(width or 0.0),
+                "height": float(height or 0.0),
                 "view_scale": 1.0,
             }
         return page_infos

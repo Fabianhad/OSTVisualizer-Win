@@ -1,10 +1,14 @@
 import datetime as dt
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import pyodbc
 
-from ....domain.entities.takeoff import find_takeoff_parent_page_mismatches
+from ....application.dtos.left_out_notes_dto import LeftOutNotes
+from ....domain.entities.takeoff import (
+    find_takeoff_parent_cycle_uids,
+    find_takeoff_parent_page_mismatches,
+)
 from ....shared.texts import (
     BID_OPERATIONS_MESSAGE_NEW_BID_CONTAINS_DUPLICATE_PAGE_FOLDER,
     BID_OPERATIONS_MESSAGE_NEW_BID_PAGE_FOLDER_REFERENCES_UNAVAILABLE,
@@ -34,7 +38,11 @@ from ...database.settings_cardinality import (
 )
 from ...database.sql_text import bracketed
 from ..bid_settings_contract import fetch_optional_bid_settings_row
-from ..raw_bid_integrity import BID_RELATIONSHIPS
+from ..raw_bid_integrity import (
+    BID_RELATIONSHIPS,
+    RawBidRelationship,
+    _is_clearable_for_export,
+)
 from ..schema_contract import BID_SECTIONS, BID_TAIL_SECTIONS, PAGE_SECTIONS
 from .constants import (
     ADDITIONAL_BID_TABLES_COPIED_BY_DUPLICATION,
@@ -42,6 +50,7 @@ from .constants import (
     DERIVED_BID_TOTAL_TABLES,
     HANDLED_SEPARATELY,
     PAGE_DELETE_CHILD_TABLES,
+    PAGE_DELETE_CONFIRMATION_TABLES,
     TAKEOFF_ANNOTATION_REFERENCE_COLUMNS,
     TAKEOFF_REFERENCE_TABLES,
 )
@@ -158,6 +167,9 @@ _REQUIRE_DUPLICABLE_BID_RELATIONSHIPS_SELECT_2_SQL = (
 _REQUIRE_DUPLICABLE_BID_RELATIONSHIPS_SELECT_3_SQL = (
     "SELECT [UID], [ParentUID] FROM {table} WHERE [BidUID] = ?"
 )
+_ROWS_WITHOUT_A_BID_SQL = (
+    "SELECT {parent_column} FROM {parent_table} WHERE [BidUID] IS NULL OR [BidUID]=0"
+)
 _REQUIRE_DUPLICABLE_INDIRECT_PAGE_RELATIONSHIPS_SELECT_SQL = (
     "SELECT {child_uid_sql}, [child].{child_column} FROM {child_table} AS "
     "[child] INNER JOIN [BidPages] AS [owner_page] ON "
@@ -172,6 +184,70 @@ _UPDATE_PAGE_OWNED_RELATIONSHIP_SQL = (
     "IN (SELECT [UID] FROM [BidPages] WHERE [BidUID]=?)"
 )
 _UPDATE_IF_COLUMNS_SQL = "UPDATE {table} SET {set_column}=? WHERE {where_clause}"
+
+
+_TYPICAL_AREA_OF_A_COUNT = RawBidRelationship(
+    "BidTypAreaCounts", "BidTypAreaUID", "BidTypAreas"
+)
+
+
+@dataclass(frozen=True)
+class _BidCopyPlan:
+    excluded_uids: dict[str, set[str]] = field(default_factory=dict)
+    cleared_targets: dict[str, set[str]] = field(default_factory=dict)
+
+    def exclude(self, table: str, rows) -> None:
+        uids = {str(int(row[0])) for row in rows}
+        if uids:
+            self.excluded_uids.setdefault(table, set()).update(uids)
+
+    def excluded_count(self) -> int:
+        return sum(map(len, self.excluded_uids.values()))
+
+    def included(self, table: str, rows) -> list:
+        excluded = self.excluded_uids.get(table)
+        if not excluded:
+            return list(rows)
+        return [row for row in rows if str(int(row[0])) not in excluded]
+
+    def clear_links_to(self, table: str, uids: set[str]) -> None:
+        self.cleared_targets.setdefault(table, set()).update(uids)
+
+    def notes_left_out(self) -> int:
+        return sum(
+            len(self.excluded_uids.get(table, ()))
+            for table in PAGE_DELETE_CONFIRMATION_TABLES
+        )
+
+
+def _first_dangling_row(
+    cursor, relationship: RawBidRelationship, missing_rows, left_out_uids=frozenset()
+):
+    if relationship.child_table == "BidTakeoffs" and not _is_clearable_for_export(
+        relationship
+    ):
+        return missing_rows[0]
+    cursor.execute(
+        _ROWS_WITHOUT_A_BID_SQL.format(
+            parent_column=bracketed(relationship.parent_column),
+            parent_table=bracketed(relationship.parent_table),
+        )
+    )
+    clearable_uids = {str(int(row[0])) for row in cursor.fetchall()} | left_out_uids
+    return next(
+        (row for row in missing_rows if str(int(row[1])) not in clearable_uids),
+        None,
+    )
+
+
+def _rows_to_copy(rows, excluded_source_uids: set[str] | None) -> list:
+    if not excluded_source_uids:
+        return list(rows)
+    return [row for row in rows if str(int(row["UID"])) not in excluded_source_uids]
+
+
+def _target_uids(rows) -> set[str]:
+    return {str(int(row[1])) for row in rows}
 
 
 def _bidtypareacounts_uid_references_missing_bidtypareas_uid(
@@ -467,7 +543,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             *uids,
         )
 
-    def duplicate_bid(self, db_path: str, bid_uid: str) -> str | None:
+    def duplicate_bid(
+        self, db_path: str, bid_uid: str, left_out_notes: LeftOutNotes | None = None
+    ) -> str | None:
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
@@ -489,7 +567,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 _require_duplicable_bid_source_references(
                     cursor, schema, bid_uid, bid_data
                 )
-                skipped_derived_uids = self._require_duplicable_bid_relationships(
+                copy_plan = self._require_duplicable_bid_relationships(
                     cursor, schema, int(bid_uid)
                 )
                 require_writable_bid_number_allocator(schema)
@@ -525,7 +603,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     "duplicate_bid",
                 )
                 new_bid_uid = str(new_bid_uid_int)
-                duplicated_uid_maps: dict[str, dict[str, str]] = {}
+                duplicated_uid_maps: dict[str, dict[str, str | None]] = {}
                 _uid_map_tables = {
                     "BidConditions",
                     "BidConditionFolders",
@@ -552,7 +630,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                             "BidUID",
                             bid_uid,
                             new_bid_uid,
-                            excluded_source_uids=skipped_derived_uids.get(table),
+                            excluded_source_uids=copy_plan.excluded_uids.get(table),
                             schema=schema,
                         )
                         or {}
@@ -603,6 +681,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     bid_uid,
                     area_uid_map,
                     duplicated_uid_maps.get("BidTypAreas", {}),
+                    copy_plan.excluded_uids.get("BidTypAreaCounts"),
                 )
                 page_folder_uid_map = self._copy_with_uid_map(
                     cursor,
@@ -620,6 +699,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     bid_uid,
                     new_bid_uid,
                     schema=schema,
+                    excluded_source_uids=copy_plan.excluded_uids.get("BidNamedViews"),
                 )
                 duplicated_uid_maps["BidNamedViews"] = named_view_uid_map
                 page_uid_map = self._copy_duplicated_bid_pages(
@@ -635,8 +715,13 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                             bid_uid,
                             new_bid_uid,
                             page_uid_map,
+                            copy_plan.excluded_uids.get(table),
                         )
                         or {}
+                    )
+                for table, uids in copy_plan.cleared_targets.items():
+                    duplicated_uid_maps.setdefault(table, {}).update(
+                        dict.fromkeys(uids)
                     )
                 self._remap_duplicated_relationships(
                     cursor, schema, duplicated_uid_maps, new_bid_uid
@@ -654,6 +739,8 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     next_bid_no + 1,
                     table_sql=self._global_settings_write_table_sql(),
                 )
+                if left_out_notes is not None:
+                    left_out_notes.count += copy_plan.notes_left_out()
                 return new_bid_uid
         except Exception as exc:
             if self._record_caught_mutation_error(exc):
@@ -1137,12 +1224,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         rows = [dict(zip(cols, row, strict=False)) for row in cursor.fetchall()]
         if not rows:
             return uid_map
-        if excluded_source_uids and "UID" in cols:
-            rows = [
-                row for row in rows if str(int(row["UID"])) not in excluded_source_uids
-            ]
-            if not rows:
-                return uid_map
+        rows = _rows_to_copy(rows, excluded_source_uids if "UID" in cols else None)
+        if not rows:
+            return uid_map
         if table == "BidPageSettings":
             rows = canonicalize_page_area_settings(rows)
         has_uid = "UID" in cols
@@ -1184,7 +1268,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         self,
         cursor,
         schema,
-        duplicated_uid_maps: dict[str, dict[str, str]],
+        duplicated_uid_maps: dict[str, dict[str, str | None]],
         new_bid_uid: str,
     ) -> None:
         for relationship in BID_RELATIONSHIPS:
@@ -1305,6 +1389,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         source_bid_uid: str,
         new_bid_uid: str,
         page_uid_map: dict[str, str],
+        excluded_source_uids: set[str] | None = None,
     ) -> dict[str, str]:
         uid_map: dict[str, str] = {}
         if schema.optional_table_missing(table) or not schema.column_exists(
@@ -1328,7 +1413,10 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             for description in cursor.description
             if description[1] is bytearray
         }
-        rows = [dict(zip(cols, row, strict=False)) for row in cursor.fetchall()]
+        rows = _rows_to_copy(
+            (dict(zip(cols, row, strict=False)) for row in cursor.fetchall()),
+            excluded_source_uids,
+        )
         if table == "BidPageSettings":
             rows = canonicalize_page_area_settings(rows)
         has_uid = "UID" in cols
@@ -1376,6 +1464,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         source_bid_uid: str,
         area_uid_map: dict[str, str],
         typical_area_uid_map: dict[str, str],
+        excluded_source_uids: set[str] | None = None,
     ) -> dict[str, str]:
         table = "BidTypAreaCounts"
         uid_map: dict[str, str] = {}
@@ -1399,7 +1488,10 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             for description in cursor.description
             if description[1] is bytearray
         }
-        rows = [dict(zip(cols, row, strict=False)) for row in cursor.fetchall()]
+        rows = _rows_to_copy(
+            (dict(zip(cols, row, strict=False)) for row in cursor.fetchall()),
+            excluded_source_uids,
+        )
         if not rows:
             return uid_map
         has_uid = "UID" in cols
@@ -1487,8 +1579,42 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         cursor,
         schema,
         bid_uid: int,
-    ) -> dict[str, set[str]]:
-        skipped_derived_uids: dict[str, set[str]] = {}
+    ) -> _BidCopyPlan:
+        plan = _BidCopyPlan()
+        excluded_count = None
+        while excluded_count != plan.excluded_count():
+            excluded_count = plan.excluded_count()
+            self._plan_bid_owned_links(cursor, schema, bid_uid, plan)
+        plan.exclude(
+            "BidTypAreaCounts",
+            self._require_duplicable_indirect_area_counts(cursor, schema, bid_uid),
+        )
+        indirect_targets = self._require_duplicable_indirect_page_relationships(
+            cursor, schema, bid_uid
+        )
+        for table, uids in indirect_targets.items():
+            plan.clear_links_to(table, uids)
+        for table in ("BidTakeoffs", "BidAreas", "BidPageFolders"):
+            if schema.optional_table_missing(table):
+                continue
+            columns = schema.get_columns(table)
+            if not {"UID", "BidUID", "ParentUID"}.issubset(columns):
+                continue
+            cursor.execute(
+                _REQUIRE_DUPLICABLE_BID_RELATIONSHIPS_SELECT_3_SQL.format(
+                    table=bracketed(table)
+                ),
+                bid_uid,
+            )
+            require_acyclic_bid_owned_parent_graph(
+                {row[0]: row[1] for row in cursor.fetchall()},
+                table,
+            )
+        self._require_duplicable_takeoff_parent_pages(cursor, schema, bid_uid)
+        return plan
+
+    @staticmethod
+    def _plan_bid_owned_links(cursor, schema, bid_uid: int, plan: _BidCopyPlan) -> None:
         checked: set[tuple[str, str, str, str]] = set()
         for relationship in BID_RELATIONSHIPS:
             key = (
@@ -1522,7 +1648,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 ),
                 bid_uid,
             )
-            child_rows = cursor.fetchall()
+            child_rows = plan.included(relationship.child_table, cursor.fetchall())
             if not child_rows:
                 continue
             cursor.execute(
@@ -1532,47 +1658,34 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 ),
                 bid_uid,
             )
-            parent_uids = {int(row[0]) for row in cursor.fetchall()}
+            parent_rows = plan.included(relationship.parent_table, cursor.fetchall())
+            parent_uids = {int(row[0]) for row in parent_rows}
             missing_rows = [row for row in child_rows if int(row[1]) not in parent_uids]
-            if missing_rows:
-                if relationship.child_table in DERIVED_BID_TOTAL_TABLES:
-                    skipped_derived_uids.setdefault(
-                        relationship.child_table, set()
-                    ).update(str(int(row[0])) for row in missing_rows)
-                    continue
-                missing_row = missing_rows[0]
+            if not missing_rows:
+                continue
+            if relationship.child_table in DERIVED_BID_TOTAL_TABLES:
+                plan.exclude(relationship.child_table, missing_rows)
+                continue
+            dangling_row = _first_dangling_row(
+                cursor,
+                relationship,
+                missing_rows,
+                plan.excluded_uids.get(relationship.parent_table, frozenset()),
+            )
+            if dangling_row is not None:
                 raise _uid_references_missing_uid_through(
                     relationship.child_table,
-                    int(missing_row[0]),
+                    int(dangling_row[0]),
                     relationship.parent_table,
-                    int(missing_row[1]),
+                    int(dangling_row[1]),
                     relationship.child_column,
                 )
-        self._require_duplicable_indirect_area_counts(cursor, schema, bid_uid)
-        self._require_duplicable_indirect_page_relationships(cursor, schema, bid_uid)
-        for table in (
-            "BidTakeoffs",
-            "BidAreas",
-            "BidConditionFolders",
-            "BidPageFolders",
-        ):
-            if schema.optional_table_missing(table):
-                continue
-            columns = schema.get_columns(table)
-            if not {"UID", "BidUID", "ParentUID"}.issubset(columns):
-                continue
-            cursor.execute(
-                _REQUIRE_DUPLICABLE_BID_RELATIONSHIPS_SELECT_3_SQL.format(
-                    table=bracketed(table)
-                ),
-                bid_uid,
-            )
-            require_acyclic_bid_owned_parent_graph(
-                {row[0]: row[1] for row in cursor.fetchall()},
-                table,
-            )
-        self._require_duplicable_takeoff_parent_pages(cursor, schema, bid_uid)
-        return skipped_derived_uids
+            if _is_clearable_for_export(relationship):
+                plan.clear_links_to(
+                    relationship.parent_table, _target_uids(missing_rows)
+                )
+            else:
+                plan.exclude(relationship.child_table, missing_rows)
 
     @staticmethod
     def _require_duplicable_takeoff_parent_pages(cursor, schema, bid_uid: int) -> None:
@@ -1599,26 +1712,26 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             )
 
     @staticmethod
-    def _require_duplicable_indirect_area_counts(cursor, schema, bid_uid: int) -> None:
+    def _require_duplicable_indirect_area_counts(cursor, schema, bid_uid: int) -> list:
         table = "BidTypAreaCounts"
         required_tables = (table, "BidAreas", "BidTypAreas")
         if any(schema.optional_table_missing(name) for name in required_tables):
-            return
+            return []
         if not {
             "UID",
             "BidAreaUID",
             "BidTypAreaUID",
         }.issubset(schema.get_columns(table)):
-            return
+            return []
         if not {"UID", "BidUID"}.issubset(schema.get_columns("BidAreas")) or not {
             "UID",
             "BidUID",
         }.issubset(schema.get_columns("BidTypAreas")):
-            return
+            return []
         cursor.execute("SELECT [UID] FROM [BidAreas] WHERE [BidUID]=?", bid_uid)
         area_uids = {int(row[0]) for row in cursor.fetchall()}
         if not area_uids:
-            return
+            return []
         cursor.execute("SELECT [UID] FROM [BidTypAreas] WHERE [BidUID]=?", bid_uid)
         typical_area_uids = {int(row[0]) for row in cursor.fetchall()}
         cursor.execute(
@@ -1630,35 +1743,38 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             if row[1] not in (None, "", 0, "0") and int(row[1]) in area_uids
         ]
         require_valid_unique_bid_owned_uids((row[0] for row in rows), table)
-        missing_row = next(
-            (
-                row
-                for row in rows
-                if row[2] not in (None, "", 0, "0")
-                and int(row[2]) not in typical_area_uids
-            ),
-            None,
+        missing_rows = [
+            (row[0], row[2])
+            for row in rows
+            if row[2] not in (None, "", 0, "0") and int(row[2]) not in typical_area_uids
+        ]
+        if not missing_rows:
+            return []
+        dangling_row = _first_dangling_row(
+            cursor, _TYPICAL_AREA_OF_A_COUNT, missing_rows
         )
-        if missing_row is not None:
+        if dangling_row is not None:
             raise _bidtypareacounts_uid_references_missing_bidtypareas_uid(
-                int(missing_row[0]), int(missing_row[2])
+                int(dangling_row[0]), int(dangling_row[1])
             )
+        return missing_rows
 
     @staticmethod
     def _require_duplicable_indirect_page_relationships(
         cursor,
         schema,
         bid_uid: int,
-    ) -> None:
+    ) -> dict[str, set[str]]:
+        cleared_targets: dict[str, set[str]] = {}
         if schema.optional_table_missing("BidPages") or not {
             "UID",
             "BidUID",
         }.issubset(schema.get_columns("BidPages")):
-            return
+            return cleared_targets
         cursor.execute("SELECT [UID] FROM [BidPages] WHERE [BidUID]=?", bid_uid)
         page_uids = [int(row[0]) for row in cursor.fetchall()]
         if not page_uids:
-            return
+            return cleared_targets
         checked: set[tuple[str, str, str, str]] = set()
         for relationship in BID_RELATIONSHIPS:
             if relationship.child_table not in PAGE_SECTIONS:
@@ -1712,23 +1828,31 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 bid_uid,
             )
             parent_uids = {int(row[0]) for row in cursor.fetchall()}
-            missing_row = next(
-                (row for row in child_rows if int(row[1]) not in parent_uids),
-                None,
+            missing_rows = [row for row in child_rows if int(row[1]) not in parent_uids]
+            if not missing_rows:
+                continue
+            dangling_row = (
+                _first_dangling_row(cursor, relationship, missing_rows)
+                if _is_clearable_for_export(relationship)
+                else missing_rows[0]
             )
-            if missing_row is not None:
+            if dangling_row is not None:
                 child_uid = (
-                    str(int(missing_row[0]))
-                    if missing_row[0] is not None
+                    str(int(dangling_row[0]))
+                    if dangling_row[0] is not None
                     else "<unidentified-row>"
                 )
                 raise _uid_references_missing_uid_through(
                     relationship.child_table,
                     child_uid,
                     relationship.parent_table,
-                    int(missing_row[1]),
+                    int(dangling_row[1]),
                     relationship.child_column,
                 )
+            cleared_targets.setdefault(relationship.parent_table, set()).update(
+                _target_uids(missing_rows)
+            )
+        return cleared_targets
 
     def _remap_duplicated_cover_sheet_selection(
         self,
@@ -1769,6 +1893,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         new_uid: str,
         schema=None,
         relationship_uid_maps: dict[str, dict[str, str]] | None = None,
+        excluded_source_uids: set[str] | None = None,
     ) -> dict:
         uid_map = {}
         if schema is None:
@@ -1787,20 +1912,29 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             old_uid,
         )
         binary_cols = {d[0] for d in cursor.description if d[1] is bytearray}
-        rows = cursor.fetchall()
+        rows = [dict(zip(cols, row, strict=False)) for row in cursor.fetchall()]
+        rows = _rows_to_copy(rows, excluded_source_uids)
         if not rows:
             return uid_map
         require_valid_unique_bid_owned_uids(
-            (row[cols.index("UID")] for row in rows),
+            (row["UID"] for row in rows),
             table,
         )
         new_row_uids = iter(
             self._next_uids_preserving_references(cursor, schema, table, len(rows))
         )
+        ring = (
+            find_takeoff_parent_cycle_uids(
+                {row["UID"]: row["ParentUID"] for row in rows}
+            )
+            if table == "BidConditionFolders" and "ParentUID" in cols
+            else set()
+        )
         insert_cols = cols
-        for row in rows:
-            row_data = dict(zip(cols, row, strict=False))
+        for row_data in rows:
             old_row_uid = str(int(row_data["UID"]))
+            if old_row_uid in ring:
+                row_data["ParentUID"] = None
             new_row_uid_int = next(new_row_uids)
             row_data["UID"] = new_row_uid_int
             row_data[uid_col] = new_uid

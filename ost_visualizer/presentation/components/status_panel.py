@@ -1,11 +1,10 @@
+from __future__ import annotations
+
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ...shared.texts import (
-    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
-    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED,
-)
 from ..config import INLINE_MARGINS, LOCK_REFUSAL_NOTICE_MS, NO_SPACING
 from ..texts import (
     STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_IS_UNCERTAIN,
@@ -34,6 +33,10 @@ from ..texts import (
     STATUS_PANEL_TOOLTIP_USER_EDITING,
     STATUS_PANEL_TOOLTIP_USER_VIEWING,
 )
+from ..utils.uncertain_save import UNCERTAIN_SAVE_MESSAGES
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _LICENSE_ACTIVATED = STATUS_PANEL_STATUS_ACTIVATED
 _LICENSE_NOT_ACTIVATED = STATUS_PANEL_STATUS_NOT_ACTIVATED
@@ -65,7 +68,8 @@ _PENDING_MUTATION_LABELS = {
 _ELLIPSIS = "\N{HORIZONTAL ELLIPSIS}"
 _PREFERRED_NOTICE_CHARACTERS = 60
 _NOTICE_STRETCH = 20
-_RELOADABLE_COLLABORATION_STATE = "reconciliation_required"
+_RELOAD_REQUIRED_STATE = "reconciliation_required"
+_RELOADABLE_COLLABORATION_STATES = frozenset({_RELOAD_REQUIRED_STATE, "conflicted"})
 _DROP_STATES = frozenset({"connecting", "disconnected"})
 
 _NOTICE_OUTRANKING_STATUSES = frozenset(
@@ -80,20 +84,12 @@ _NOTICE_OUTRANKING_STATUSES = frozenset(
 )
 
 
-_UNCERTAIN_SAVES = frozenset(
-    {
-        UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED,
-        UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
-    }
-)
-
-
 def unsaved_change_text(shown: list[str], message: str) -> str:
     if not shown:
         return message
     more = (
         STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_WAS_NOT_SAVED
-        if _UNCERTAIN_SAVES.isdisjoint((*shown, message))
+        if UNCERTAIN_SAVE_MESSAGES.isdisjoint((*shown, message))
         else STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_IS_UNCERTAIN
     )
     return more.format(message=shown[0])
@@ -213,6 +209,8 @@ class StatusPanel(QtWidgets.QWidget):
         self._lock_refusal_notice = ""
         self._dropped_change_notices: list[str] = []
         self._next_notice = ""
+        self._waiting_notices: dict[str, list[Callable[[], bool]]] = {}
+        self._shown_notice_checks: list[Callable[[], bool]] = []
         self._lock_refusal_notice_timer = QtCore.QTimer(self)
         self._lock_refusal_notice_timer.setSingleShot(True)
         self._lock_refusal_notice_timer.setInterval(LOCK_REFUSAL_NOTICE_MS)
@@ -274,6 +272,27 @@ class StatusPanel(QtWidgets.QWidget):
             return
         self._show_notice(message)
 
+    def show_notice_when_free(
+        self, message: str, still_true: Callable[[], bool]
+    ) -> None:
+        if message == self._lock_refusal_notice:
+            self._shown_notice_checks.append(still_true)
+            return
+        self._waiting_notices.setdefault(message, []).append(still_true)
+        self._show_waiting_notice()
+
+    def _show_waiting_notice(self) -> None:
+        while (
+            self._waiting_notices
+            and not self._lock_refusal_notice
+            and not self._collaboration_outranks_notices()
+        ):
+            message = next(iter(self._waiting_notices))
+            checks = self._waiting_notices.pop(message)
+            if any(still_true() for still_true in checks):
+                self._show_notice(message)
+                self._shown_notice_checks = checks
+
     def show_dropped_change_notice(self, message: str) -> None:
         if message in self._dropped_change_notices:
             return
@@ -293,6 +312,7 @@ class StatusPanel(QtWidgets.QWidget):
         ):
             return
         self._lock_refusal_notice = message
+        self._shown_notice_checks = []
         self._lock_refusal_notice_timer.start()
         self._render_plan_edit_notice()
 
@@ -301,6 +321,7 @@ class StatusPanel(QtWidgets.QWidget):
         if not self._lock_refusal_notice:
             return
         self._lock_refusal_notice = ""
+        self._shown_notice_checks = []
         del self._dropped_change_notices[:1]
         if self._dropped_change_notices:
             self._show_notice(self._dropped_change_notices[0])
@@ -308,6 +329,7 @@ class StatusPanel(QtWidgets.QWidget):
         self._render_plan_edit_notice()
         following, self._next_notice = self._next_notice, ""
         self.show_lock_refusal_notice(following)
+        self._show_waiting_notice()
 
     def _render_plan_edit_notice(self) -> None:
         message = self._lock_refusal_notice or self._plan_edit_notice
@@ -335,7 +357,7 @@ class StatusPanel(QtWidgets.QWidget):
 
     def reload_offered(self) -> bool:
         return (
-            self._collaboration_state == _RELOADABLE_COLLABORATION_STATE
+            self._collaboration_state in _RELOADABLE_COLLABORATION_STATES
             or self._bid_is_damaged()
         )
 
@@ -357,7 +379,13 @@ class StatusPanel(QtWidgets.QWidget):
 
     def _render_collaboration_state(self) -> None:
         if self._collaboration_outranks_notices() and not self._dropped_change_notices:
+            if self._shown_notice_checks:
+                self._waiting_notices = {
+                    self._lock_refusal_notice: self._shown_notice_checks,
+                    **self._waiting_notices,
+                }
             self._clear_lock_refusal_notice()
+        self._show_waiting_notice()
         projection = self._with_waiting_changes(self._collaboration_projection())
         if projection == self._rendered_collaboration:
             return
@@ -411,7 +439,7 @@ class StatusPanel(QtWidgets.QWidget):
         if (
             self._pending_mutation_count
             and self._mutation_state == "uncertain"
-            and self._collaboration_state != _RELOADABLE_COLLABORATION_STATE
+            and self._collaboration_state != _RELOAD_REQUIRED_STATE
         ):
             return (
                 STATUS_PANEL_STATUS_SQL_COMMIT_UNKNOWN,

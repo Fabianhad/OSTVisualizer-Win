@@ -1,3 +1,4 @@
+import itertools
 import os
 import unittest
 from dataclasses import replace
@@ -64,8 +65,10 @@ from tests.presentation.dialogs.master_data_support import (
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-def _uncertain_save() -> RuntimeError:
-    return RuntimeError(UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE)
+def _uncertain_save(told: str = "") -> RuntimeError:
+    return RuntimeError(
+        UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE + told
+    )
 
 
 def _database_write_rejected() -> RuntimeError:
@@ -1399,7 +1402,9 @@ class LayersDialogStoredRowsTests(unittest.TestCase):
         self.warning = patcher.start()
         self.addCleanup(patcher.stop)
 
-    def _dialog(self, stored, used_uids_fn=None, **callbacks):
+    def _dialog(
+        self, stored, used_uids_fn=None, mode=LayersDialogMode.SELECT, **callbacks
+    ):
         suffix = "_async_fn" if stored.queued else "_fn"
         writes = {
             f"insert{suffix}": stored.insert,
@@ -1414,6 +1419,7 @@ class LayersDialogStoredRowsTests(unittest.TestCase):
             _master_data_support_FakeIconProvider(),
             layers=list(stored.rows),
             used_uids_fn=used_uids_fn,
+            mode=mode,
             callbacks=LayersDialogCallbacks(**writes),
         )
         self.addCleanup(dialog.deleteLater)
@@ -1451,6 +1457,51 @@ class LayersDialogStoredRowsTests(unittest.TestCase):
                     self.warning.call_args.args[2],
                     UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
                 )
+
+    def test_an_uncertain_save_closes_only_the_default_layers(self):
+        def fail(*_args):
+            raise _uncertain_save()
+
+        def delete(dialog):
+            self._select(dialog, 1)
+            with patch(
+                f"{self.HELPER}.confirm_all_or_nothing_delete", return_value=True
+            ):
+                self._click(dialog.btn_delete)
+
+        def move(dialog):
+            self._select(dialog, 0)
+            self._click(dialog.btn_move_down)
+
+        acts = {
+            "insert_fn": lambda dialog: self._type_new(dialog, "Doors"),
+            "update_name_fn": lambda dialog: dialog.tree.topLevelItem(1).setText(
+                2, "Doors"
+            ),
+            "delete_many_fn": delete,
+            "move_fn": move,
+            "update_show_fn": lambda dialog: dialog._checkboxes[0].click(),
+            "update_all_show_fn": lambda dialog: self._click(dialog.btn_uncheck_all),
+        }
+        for mode, (callback, act) in itertools.product(LayersDialogMode, acts.items()):
+            with self.subTest(mode=mode, callback=callback):
+                self.warning.reset_mock()
+                stored = _StoredLayers()
+                closes = mode == LayersDialogMode.DEFAULT_LAYERS
+                stored.rows = [replace(row, is_template=closes) for row in stored.rows]
+                reads = Mock(side_effect=lambda stored=stored: list(stored.rows))
+                dialog = self._dialog(
+                    stored, mode=mode, **{"reload_fn": reads, callback: fail}
+                )
+                act(dialog)
+                self.warning.assert_called_once()
+                self.assertEqual(
+                    self.warning.call_args.args[2],
+                    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+                )
+                self.assertEqual(dialog.isVisible(), not closes)
+                if closes:
+                    reads.assert_not_called()
 
     def test_an_uncertain_save_that_was_stored_is_shown_in_the_layers_of_a_bid(self):
         def rename(dialog):
@@ -1919,6 +1970,33 @@ class LayersDialogStoredRowsTests(unittest.TestCase):
         )
         self.assertEqual(self._names(dialog), ["Layer 1", "Layer 2", "Layer 3"])
 
+    def test_an_unreadable_database_after_an_uncertain_save_is_told_once(self):
+        told = " The data could not be read again, so what is shown may be out of date."
+
+        def fail(*_args):
+            raise _uncertain_save(told)
+
+        dialog = self._dialog(
+            _StoredLayers(),
+            update_name_fn=fail,
+            move_fn=fail,
+            reload_fn=lambda: None,
+        )
+        dialog.tree.topLevelItem(1).setText(2, "Doors")
+        self._select(dialog, 1)
+        dialog._move_selected(1)
+        self.assertEqual(
+            [shown.args[1:3] for shown in self.warning.call_args_list],
+            [
+                (title, str(_uncertain_save(told)))
+                for title in (
+                    LAYERS_DIALOG_TITLE_RENAME_LAYER,
+                    LAYERS_DIALOG_TITLE_MOVE_LAYER,
+                )
+            ],
+        )
+        self.assertEqual(self._names(dialog), ["Layer 1", "Layer 2", "Layer 3"])
+
     def test_every_button_can_be_used_again_after_a_queued_change(self):
         stored = _StoredLayers(queued=True)
         dialog = self._dialog(stored)
@@ -2090,6 +2168,20 @@ class LayersDialogStoredRowsTests(unittest.TestCase):
         dialog.tree.topLevelItem(1).setText(2, "Doors")
         self._click(dialog.btn_select)
         self.assertEqual(dialog.selected_name(), "Doors")
+
+    def test_another_error_keeps_the_default_layers_open(self):
+        fail = Mock(side_effect=OSError("driver detail"))
+        stored = _StoredLayers()
+        stored.rows = [replace(row, is_template=True) for row in stored.rows]
+        dialog = self._dialog(
+            stored,
+            mode=LayersDialogMode.DEFAULT_LAYERS,
+            **{f"{name}_fn": fail for name in ("update_name", "update_all_show")},
+        )
+        dialog.tree.topLevelItem(1).setText(2, "Doors")
+        self._click(dialog.btn_uncheck_all)
+        self.assertEqual(fail.call_count, 2)
+        self.assertTrue(dialog.isVisible())
 
     def test_only_an_uncertain_save_reads_the_layers_again(self):
         reads = []

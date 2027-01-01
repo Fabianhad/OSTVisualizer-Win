@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -222,6 +223,7 @@ class StatusNoticeEvent:
     message: str = ""
     unsaved_change: bool = False
     repeated: bool = False
+    still_true: Callable[[], bool] | None = None
 
 
 @dataclass

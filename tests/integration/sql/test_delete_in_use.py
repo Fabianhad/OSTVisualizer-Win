@@ -221,6 +221,44 @@ class _TwoPeople(unittest.TestCase):
         self.data.connection.commit()
 
 
+class DeletedPageFolderTests(_TwoPeople):
+    def test_a_cover_sheet_names_a_page_folder_that_another_person_deleted(self):
+        self.data.insert("BidPageFolders", UID=5, BidUID=OPEN_BID, Name="Old")
+        self.data.insert("BidPages", UID=5, BidUID=OPEN_BID, Name="Page")
+        self.data.connection.commit()
+        deleted = self.save(
+            self.b,
+            "cover_sheet",
+            OPEN_BID,
+            lambda: _save_cover_sheet(self.writer, OPEN_BID, deleted_folder_uids=["5"]),
+        )
+        self.assertEqual(deleted.outcome_status, MutationOutcomeStatus.COMMITTED)
+        before = self.snapshot()
+        for updates in (
+            {"folders": [{"uid": "5", "name": "Renamed"}]},
+            {"deleted_folder_uids": ["5"]},
+            {"new_folders": [{"local_uid": "n", "name": "New", "parent_uid": "5"}]},
+            {"pages": [{"uid": "5", "folder_uid": "5"}]},
+        ):
+            with self.subTest(updates=updates):
+                refused = self.save(
+                    self.a,
+                    "cover_sheet",
+                    OPEN_BID,
+                    lambda updates=updates: _save_cover_sheet(
+                        self.writer, OPEN_BID, notes="x", **updates
+                    ),
+                )
+                self.assertEqual(
+                    (refused.outcome_status, refused.message),
+                    (
+                        MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                        f"BidPageFolders.UID=5 does not belong to Bids.UID={OPEN_BID}.",
+                    ),
+                )
+                self.assertEqual(self.snapshot(), before)
+
+
 class DeleteInUseTests(_TwoPeople):
     def test_an_item_that_came_into_use_is_kept_and_nothing_of_the_save_is_stored(
         self,

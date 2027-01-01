@@ -483,8 +483,42 @@ class M1bGoldenEndToEndTests(unittest.TestCase):
         self.assertIn("undone", events)
         self.assertTrue(token)
         self.assertNotIn(token, audit)
-        self.assertNotIn(str(self.home), audit)
+        self.assertNotIn(self.home.name, audit)
         self.assertNotIn(".pdf", audit)
+
+    def test_an_accepted_change_with_unread_folders_tells_the_ai_why_it_failed(self):
+        if self.skip_body:
+            return
+        bid_uid, page_uid = self.seed(F1)
+        before = dump_tables(self.db_path)
+        with self.window(bid_uid) as (win, controller):
+            region = self._find_fixture_region(F1, page_uid)
+            proposed = self._propose_fixture_element(F1, page_uid, region)
+            arguments = {"changeset_id": proposed["data"]["changeset_id"]}
+            self.call("apply_changeset", arguments)
+            dialog = win._ai_approval.dialog_for(arguments["changeset_id"])
+            controller.get_service(
+                "project_data_service"
+            ).model.condition_folders_unread = True
+            dialog.accept_button.click()
+            deadline = time.monotonic() + 10
+            while not dialog.error_label.text() and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.002)
+            self.assertEqual(
+                dialog.error_label.text(), "The condition folders could not be read."
+            )
+            for _asked in range(2):
+                answer = self.call("apply_changeset", arguments)
+                self.assertEqual(answer["status"], "failed")
+                self.assertEqual(
+                    answer["data"].get("message"),
+                    "The condition folders could not be read, so nothing was written. "
+                    "Open the bid again in OST Visualizer, then propose the change "
+                    "again.",
+                )
+                self.assertNotIn(self.home.name, json.dumps(answer))
+        self.assertEqual(dump_tables(self.db_path), before)
 
     def test_f1_rectangle_slab(self):
         if self.skip_body:

@@ -18,6 +18,7 @@ from ost_visualizer.presentation.visualization.services.color_service import (
 )
 
 _RED = (255, 0, 0)
+_BLUE = (0, 0, 255)
 _INACTIVE = (0x12, 0x34, 0x56)
 _INACTIVE_HEX = "#123456"
 _FAR_START = 1000.0
@@ -102,26 +103,29 @@ class ExportAreaColorTests(unittest.TestCase):
     every 3D file, as in the HTML export."""
 
     @staticmethod
-    def _wall(uid, area_uid, start):
+    def _wall(uid, area_uid, start, condition_uid="7"):
         return Takeoff(
             uid=uid,
-            condition_uid="7",
+            condition_uid=condition_uid,
             page_uid="page",
             area_uid=area_uid,
             position=[start, 0.0, start + 50.0, 0.0],
         )
 
-    def _export(self, export_format, takeoffs):
-        suffix, exporter_class, read = export_format
-        condition = Condition(
-            uid="7",
-            name="Wall",
+    @staticmethod
+    def _condition(uid="7", name="Wall", color_fill=0x0000FF):
+        return Condition(
+            uid=uid,
+            name=name,
             cdn_type_name="Walls",
             condition_type=Condition.TYPE_LINEAR,
             height=10.0,
             thickness=2.0,
-            color_fill=0x0000FF,
+            color_fill=color_fill,
         )
+
+    def _export(self, export_format, takeoffs, conditions=None):
+        suffix, exporter_class, read = export_format
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / f"walls.{suffix}"
             exporter = exporter_class(
@@ -129,7 +133,10 @@ class ExportAreaColorTests(unittest.TestCase):
             )
             self.assertTrue(
                 exporter.export(
-                    {"7": condition},
+                    {
+                        condition.uid: condition
+                        for condition in conditions or [self._condition()]
+                    },
                     list(takeoffs),
                     str(path),
                     grayscale_enabled=False,
@@ -167,6 +174,46 @@ class ExportAreaColorTests(unittest.TestCase):
                             {"Walls_Wall_7": color},
                             {"Walls_Wall_7": (_FAR[0], _NEAR[1])},
                         ),
+                    )
+
+    def test_conditions_with_the_same_name_and_start_of_the_id_stay_apart(self):
+        first, second = "123456781", "123456782"
+        conditions = [
+            self._condition(first),
+            self._condition(second, color_fill=0xFF0000),
+        ]
+        walls = (
+            self._wall("1", "a", 0.0, first),
+            self._wall("2", "a", _FAR_START, second),
+        )
+        name = "Walls_Wall_12345678"
+        for export_format in _FORMATS:
+            with self.subTest(format=export_format[0]):
+                self.assertEqual(
+                    self._export(export_format, walls, conditions),
+                    (
+                        {name: _RED, f"{name}_2": _BLUE},
+                        {name: _NEAR, f"{name}_2": _FAR},
+                    ),
+                )
+
+    def test_only_the_dxf_changes_a_name_for_autocad(self):
+        long_name = "W" * 300
+        for export_format in _FORMATS:
+            for name, usual, for_autocad in (
+                ("H=1`", "Walls_H=1`_7", "Walls_H_1__7"),
+                ('8",B', "Walls_8B_7", "Walls_8__B_7"),
+                (long_name, f"Walls_{long_name}_7", f"Walls_{'W' * 247}_7"),
+            ):
+                with self.subTest(format=export_format[0], name=name):
+                    expected = for_autocad if export_format[0] == "dxf" else usual
+                    self.assertEqual(
+                        self._export(
+                            export_format,
+                            [self._wall("1", "a", 0.0)],
+                            [self._condition(name=name)],
+                        ),
+                        ({expected: _RED}, {expected: _NEAR}),
                     )
 
 

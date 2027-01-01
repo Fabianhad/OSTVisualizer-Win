@@ -8,6 +8,7 @@ import unittest
 import pyodbc
 
 from ost_visualizer.application.dtos.active_bid_locked_error import ActiveBidLockedError
+from ost_visualizer.application.dtos.name_changed_error import NameChangedError
 from ost_visualizer.application.utils.user_text import shared_user_text
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     CyclicBidOwnedReferenceError,
@@ -2342,6 +2343,25 @@ class SettingsOperationsSaveConditionTypesTests(_SettingsOperationsPersistenceFi
         )
         self.assertEqual(result, {})
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM CdnTypes").fetchone()[0], 0)
+
+    def test_a_type_is_not_renamed_when_its_stored_name_is_not_the_shown_one(self):
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE CdnTypes (UID INTEGER PRIMARY KEY, Name TEXT)")
+        conn.execute("INSERT INTO CdnTypes (UID, Name) VALUES (1, 'Birch')")
+        ops = _SqliteDuplicateOps(conn)
+
+        def rename(name, shown):
+            item = {"uid": "1", "name": name, "shown_name": shown}
+            return ops.save_condition_types("bid.mdb", {"updated": [item]})
+
+        with self.assertRaises(NameChangedError):
+            rename("Oak", "Wood")
+        names = conn.execute("SELECT Name FROM CdnTypes")
+        self.assertEqual(names.fetchall(), [("Birch",)])
+        self.assertEqual(rename("Birch", "Wood"), {})
+        self.assertEqual(rename("Oak", "Birch"), {})
+        names = conn.execute("SELECT Name FROM CdnTypes")
+        self.assertEqual(names.fetchall(), [("Oak",)])
 
     def test_save_condition_types_inserts_new_and_renames_updated_types(self):
         conn = sqlite3.connect(":memory:")
@@ -7459,6 +7479,16 @@ class MeasureBaseNormalizationTests(unittest.TestCase):
         self.assertEqual(
             conn.execute("SELECT COUNT(*) FROM WriteLog WHERE Col = 'Name'").fetchone(),
             (2,),
+        )
+
+    def test_an_elevation_with_feet_only_is_converted_with_the_system(self):
+        conn = self._db(
+            (1, 1, "Wall @T 10'", UOM_LINEAR_FEET, 0, 0, CALC_LINEAR_LENGTH, 0, 0),
+        )
+        self.assertIs(self._change(conn, 1), True)
+        self.assertEqual(
+            conn.execute("SELECT Name FROM BidConditions").fetchall(),
+            [("Wall @T 304.80 cm",)],
         )
 
     def test_a_same_system_save_never_touches_conditions(self):

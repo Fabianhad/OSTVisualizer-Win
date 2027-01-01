@@ -102,6 +102,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
                 on_construct(manager, window)
             return window
 
+        manager._main_undo_service = None
         manager._window_factory = construct_window
         manager._annotation_write_service = None
         manager._write_service = None

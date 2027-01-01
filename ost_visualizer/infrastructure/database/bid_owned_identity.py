@@ -12,6 +12,7 @@ from ...shared.texts import (
     BID_OWNED_IDENTITY_MESSAGE_MUTATION_TARGETS_DO_NOT_BELONG_TO,
     BID_OWNED_IDENTITY_MESSAGE_THE_PLAN_OWNERSHIP_SNAPSHOT_MUST_COVER,
     BID_OWNED_IDENTITY_MESSAGE_THE_TAKEOFF_OWNERSHIP_CHANGED_BEFORE_THE,
+    BID_OWNED_IDENTITY_MESSAGE_UID_DOES_NOT_BELONG_TO_BIDS,
 )
 from .sql_text import bracketed
 
@@ -81,7 +82,9 @@ def _uid_does_not_belong_to_bids(
     table, wrong_scope, bid_uid
 ) -> MissingBidOwnedUidError:
     return MissingBidOwnedUidError(
-        f"{table}.UID={wrong_scope} does not belong to Bids.UID={bid_uid}.",
+        BID_OWNED_IDENTITY_MESSAGE_UID_DOES_NOT_BELONG_TO_BIDS.format(
+            table=table, uid=wrong_scope, bid_uid=bid_uid
+        ),
     )
 
 

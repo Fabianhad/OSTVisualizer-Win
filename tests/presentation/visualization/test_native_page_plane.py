@@ -59,8 +59,8 @@ def _rgba_image(width, height, *colors):
 
 
 class NativePageImagePlaneTests(unittest.TestCase):
-    def make_source_file(self):
-        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as handle:
+    def make_source_file(self, suffix=".pdf"):
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as handle:
             path = handle.name
         self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
         return path
@@ -483,6 +483,7 @@ class NativePageImagePlaneTests(unittest.TestCase):
 
     def test_pages_without_usable_source_or_size_supply_no_plane(self):
         source = self.make_source_file()
+        scan = self.make_source_file(".tif")
         missing = source + ".missing"
         image = _rgba_image(1, 1, QtGui.QColor(1, 2, 3, 4))
         cases = {
@@ -505,13 +506,19 @@ class NativePageImagePlaneTests(unittest.TestCase):
                 image_show_mode=1,
             ),
             "zero page size": Page(
-                uid="page-1", name="A", image_path=source, width_pts=0.0, height_pts=0.0
+                uid="page-1", name="A", image_path=scan, width_pts=0.0, height_pts=0.0
             ),
             "zero page width": Page(
-                uid="page-1", name="A", image_path=source, width_pts=0.0, height_pts=9.0
+                uid="page-1", name="A", image_path=scan, width_pts=0.0, height_pts=9.0
             ),
             "zero page height": Page(
-                uid="page-1", name="A", image_path=source, width_pts=9.0, height_pts=0.0
+                uid="page-1", name="A", image_path=scan, width_pts=9.0, height_pts=0.0
+            ),
+            "zero page size and a pdf only as the overlay": Page(
+                uid="page-1",
+                name="A",
+                overlay_image_path=source,
+                image_show_mode=1,
             ),
             "negative scale": Page(
                 uid="page-1",
@@ -531,6 +538,36 @@ class NativePageImagePlaneTests(unittest.TestCase):
             uid="page-1", name="A", image_path=source, width_pts=72.0, height_pts=72.0
         )
         self.assertIsNotNone(self.build(positive, image))
+
+    def test_a_pdf_drawing_of_unknown_size_gives_a_page_without_a_size_no_plane(self):
+        image = _rgba_image(1, 1, QtGui.QColor(1, 2, 3, 4))
+        cache = _native_plane_support_FakePageCache(image)
+        cache.page_size = (0.0, 0.0)
+        page = Page(uid="page-1", name="A", image_path=self.make_source_file())
+        self.assertIsNone(self.build(page, image, cache=cache))
+        self.assertEqual(cache.calls, [])
+
+    def test_the_size_of_a_page_without_one_comes_from_its_own_page_of_the_pdf(self):
+        image = _rgba_image(1, 1, QtGui.QColor(1, 2, 3, 4))
+        source = self.make_source_file()
+        cache = _native_plane_support_FakePageCache(image)
+        sizes = {(source, 0): (10.0, 20.0), (source, 2): (144.0, 72.0)}
+        cache.get_page_size = lambda path, index=0: sizes[path, index]
+        for show_mode in (0, 1, 2):
+            with self.subTest(show_mode=show_mode):
+                page = Page(
+                    uid="page-1",
+                    name="A",
+                    image_path=source,
+                    overlay_image_path=source,
+                    page_index=2,
+                    image_show_mode=show_mode,
+                )
+                plane = self.build(
+                    page, image, cache=cache, composite=_FakeCompositeRenderer(image)
+                )
+                self.assertEqual((plane.page_width, plane.page_height), (2.0, 1.0))
+                self.assertEqual((page.width_pts, page.height_pts), (0.0, 0.0))
 
     def test_a_drawing_the_page_cache_cannot_render_supplies_no_plane(self):
         self.assertIsNone(self.build(self._page(), None))

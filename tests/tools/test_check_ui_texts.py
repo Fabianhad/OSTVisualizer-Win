@@ -44,7 +44,6 @@ _FIRST_ARGUMENT_SINKS = (
     "addMenu",
     "addRow",
     "addTab",
-    "insertItem",
     "insertTab",
     "setAccessibleDescription",
     "setAccessibleName",
@@ -55,7 +54,6 @@ _FIRST_ARGUMENT_SINKS = (
     "setHeaderLabels",
     "setHorizontalHeaderLabels",
     "setInformativeText",
-    "setItemText",
     "setLabelText",
     "setOkButtonText",
     "setPlaceholderText",
@@ -89,6 +87,8 @@ _SECOND_ARGUMENT_SINKS = (
     "getOpenFileNames",
     "getSaveFileName",
     "getText",
+    "insertItem",
+    "setItemText",
     "show_error",
     "show_info",
     "show_warning",
@@ -256,6 +256,27 @@ class UserTextDetectionTests(unittest.TestCase):
                 'combo.addItem(icon, "Ink", "ink")',
                 ["Ink"],
             ),
+            "combo item after an icon from a table": (
+                'combo.addItem(icons.get(kind, "pencil"), "Ink")',
+                ["Ink"],
+            ),
+            "combo item after an icon without data": (
+                'combo.addItem(icon, "Ink")',
+                ["Ink"],
+            ),
+            "inserted combo item": (
+                'combo.insertItem(0, "Solid", "solid")',
+                ["Solid"],
+            ),
+            "inserted combo item after an icon": (
+                'combo.insertItem(0, icon, "Ink", "ink")',
+                ["Ink"],
+            ),
+            "changed combo item": ('combo.setItemText(0, "Solid")', ["Solid"]),
+            "inserted item by keyword": (
+                'combo.insertItem(0, text="Solid")',
+                ["Solid"],
+            ),
             "file dialog": (
                 'QFileDialog.getOpenFileName(self, "Open PDF", "", "PDF Files (*.pdf)")',
                 ["Open PDF", "PDF Files (*.pdf)"],
@@ -297,6 +318,30 @@ class UserTextDetectionTests(unittest.TestCase):
         for label, (source, expected) in cases.items():
             with self.subTest(label):
                 self.assertEqual(self.found(source), expected)
+
+    def test_an_item_text_from_a_call_or_an_icon_name_is_caught(self):
+        for text in (
+            'str("Open")',
+            'names.get(key, "Open")',
+            '", ".join(["Open"])',
+            "icon_text",
+            "self.icon_text",
+        ):
+            for call in (
+                "setItemText(box.currentIndex(), {})",
+                "setItemText(0, {})",
+                "insertItem(box.count(), {})",
+                "insertItem(0, {})",
+                "addItem({})",
+            ):
+                with self.subTest(call=call, text=text):
+                    source = f"""
+                    class Panel:
+                        icon_text = "Open"
+                        def show(self, icon_text="Open"):
+                            box.{call.format(text)}
+                    """
+                    self.assertEqual(self.found(source), ["Open"])
 
     def test_each_text_shape_is_caught(self):
         cases = {
@@ -659,6 +704,292 @@ class UserTextDetectionTests(unittest.TestCase):
         """
         self.assertEqual(self.found(source), [])
 
+    def test_a_text_is_followed_to_the_place_that_shows_it(self):
+        cases = {
+            "str call": ('label.setText(str("Open"))', ["Open"]),
+            "parameter defaults": (
+                """
+                def show(first="Open", *, second="Close"):
+                    label.setText(first)
+                    label.setText(second)
+                """,
+                ["Open", "Close"],
+            ),
+            "annotated class constants": (
+                """
+                class Panel:
+                    FIRST: str = "Open"
+                    SECOND: str = "Close"
+                    def show(self):
+                        label.setText(self.FIRST)
+                    def build(cls):
+                        label.setText(cls.SECOND)
+                """,
+                ["Open", "Close"],
+            ),
+            "mapping that is replaced by its own value": (
+                """
+                names = {"open": "Open"}
+                names = names.get(key)
+                label.setText(names.get(key))
+                """,
+                ["Open"],
+            ),
+            "mapping that holds its own value": (
+                """
+                names = {"other": names.get(key), "open": "Open"}
+                label.setText(names.get(key))
+                """,
+                ["Open"],
+            ),
+            "parameter in an expression": (
+                """
+                def show(uid, first, second, third):
+                    label.setText(first or other)
+                    label.setText(second if uid else other)
+                    label.setText(third + other)
+                show(1, "Open", "Close", "Save")
+                """,
+                ["Open", "Close", "Save"],
+            ),
+            "parameter that reaches a name built from itself": (
+                """
+                def show(text):
+                    shown = text
+                    shown = shown + other
+                    label.setText(shown)
+                show("Open")
+                """,
+                ["Open"],
+            ),
+            "attribute that a base class shows": (
+                """
+                class Base:
+                    def show(self, cls):
+                        label.setText(str(self.first))
+                        label.setText(self.second or other)
+                        label.setText(self.third if key else other)
+                        label.setText(self.fourth + other)
+                        label.setText(cls.fifth)
+                class Panel(Base):
+                    first = "Open"
+                    second = "Close"
+                    third = "Save"
+                    fourth = "Copy"
+                    left, right = 1, 2
+                    def build(self):
+                        self.fifth = "Paste"
+                        self.unused = "hidden"
+                        local = "hidden"
+                        other.first = "hidden"
+                        make().first = "hidden"
+                """,
+                ["Open", "Close", "Save", "Copy", "Paste"],
+            ),
+            "widget class defined after its subclass": (
+                """
+                class Row(Item): ...
+                class Item(QLabel): ...
+                Row("Open")
+                """,
+                ["Open"],
+            ),
+            "widget class defined twice": (
+                """
+                class Item(QLabel): ...
+                class Item(QLabel): ...
+                class Row(Item): ...
+                Row("Open")
+                """,
+                ["Open"],
+            ),
+            "item after an icon": (
+                """
+                box.addItem(make(), "Open")
+                box.addItem(self.icon, "Close")
+                """,
+                ["Open", "Close"],
+            ),
+            "item with a built text": (
+                'box.addItem("Open {}".format(name), 1)',
+                ["Open {}"],
+            ),
+            "menu named beside a shared entry": (
+                'MENUS = {"File": [("shared", KEY)]}',
+                ["File"],
+            ),
+            "menu named beside a separator": (
+                'MENUS = {"File": [("sep", KEY)]}',
+                ["File"],
+            ),
+            "menu beside other mappings": (
+                'MENUS = {"File": [("cmd", 1)], **more, key: 2, 3: 4}',
+                ["File"],
+            ),
+            "result keywords": (
+                """
+                ApplyOutcome(message="Open")
+                error_result(message="Close")
+                """,
+                ["Open", "Close"],
+            ),
+            "first argument of a reporter": (
+                'reporter.report("Open", "hidden")',
+                ["Open"],
+            ),
+        }
+        for label, (source, expected) in cases.items():
+            with self.subTest(label):
+                self.assertEqual(self.found(source), expected)
+
+    def test_a_text_after_a_harmless_place_of_its_kind_is_caught(self):
+        source = """
+        first = "plain"
+        second = "<b>Open file</b>"
+        A_ITEMS = {"a": T}
+        B_ITEMS = (("a", "Wall Area"),)
+        name = f"{a}"
+        name = f"{a or b or 'Unnamed'}"
+        area = f"{a} of {b}"
+        size = f"{a}{b} mm"
+        path = f"{a}.pdf"
+        file_name = f"{a} Plan.pdf"
+        keep(value=f"{a} Wall")
+        C_TITLE: str = "Open file"
+        def build(): ...
+        def file_name(a):
+            return f"Plan {a}"
+        def show(*, title="Close file"): ...
+        """
+        self.assertEqual(
+            self.found(source),
+            [
+                "<b>Open file</b>",
+                "Wall Area",
+                "Unnamed",
+                "{} of {}",
+                "{}{} mm",
+                "{} Plan.pdf",
+                "{} Wall",
+                "Open file",
+                "Plan {}",
+                "Close file",
+            ],
+        )
+
+    def test_a_display_table_after_a_plain_tuple_is_caught(self):
+        source = """
+        sizes = (1, 2)
+        B_ITEMS = (("a", "Wall Area"),)
+        """
+        self.assertEqual(self.found(source), ["Wall Area"])
+
+    def test_the_other_arguments_of_an_input_or_file_dialog_are_not_flagged(self):
+        for arguments, names in (
+            (
+                '"hidden", TITLE, LABEL, "hidden"',
+                ("getDouble", "getInt", "getItem", "getText"),
+            ),
+            (
+                '"hidden", TITLE, "hidden", FILTER, "hidden"',
+                ("getExistingDirectory", "getOpenFileNames", "getSaveFileName"),
+            ),
+        ):
+            for name in names:
+                with self.subTest(name=name):
+                    self.assertEqual(self.found(f"Dialog.{name}({arguments})"), [])
+
+    def test_arguments_and_values_that_no_place_shows_are_not_flagged(self):
+        source = """
+        calls[0]("hidden")
+        box.addItem()
+        box.addItem(self.count, "hidden")
+        label.setText(first + (second * "hidden"))
+        label.setText(names.pop("a", "hidden"))
+        label.setText(make(1), str(), str(a, b), names.str("hidden"), {}.get("hidden"))
+        label.setText(make().get("hidden"), names.get(), names.join(), "hidden".lower())
+        label.setText(make().b, calls[0].c, a.b.c, self.d)
+        label.setText(other, name="hidden")
+        reporter.close("hidden")
+        box.warning(self, "hidden")
+        QMessageBox.other(self, "hidden")
+        show_error("hidden", TITLE)
+        show_error(self, TITLE, logger="hidden")
+        EditLeaseResult(status="hidden")
+        other.keep("The bid is not open.")
+        total = first
+        total -= "hidden"
+        label.setText(total)
+        def outer():
+            def inner():
+                local = "hidden"
+            label.setText(local)
+        class Panel:
+            state = "hidden"
+            def show_state(self, text):
+                label.setText(text)
+                label.setText(other.state)
+        Panel("hidden")
+        class Row(bases[0], metaclass=Meta): ...
+        """
+        self.assertEqual(self.found(source), [])
+
+    def test_names_and_tables_that_hold_no_display_text_are_not_flagged(self):
+        source = """
+        OTHER = {"a": "Wall Area"}
+        other.A_LABELS = {"a": "Wall Area"}
+        A_ITEMS = (("a", "Wall Area", 3), (make(), "Wall Area"), ("a", T))
+        MENUS = {"File": [("other", T)]}
+        MENUS = {"File": [1, (), (key, 1), (3, 1)], "Edit": 2}
+        A_TITLE = "{a} {b}"
+        A_TITLE = "1 / 2"
+        A_TITLE = "Wall \\\\s Area"
+        A_TITLE = "Wall \\\\d Area"
+        A_TITLE = "Wall \\\\w Area"
+        A_TITLE = "Wall \\\\b Area"
+        A_TITLE = "Wall \\\\S Area"
+        A_TITLE = "Wall \\\\D Area"
+        A_TITLE = "Wall \\\\W Area"
+        A_TITLE = "Wall [^ab] Area"
+        A_TITLE = make("Two words")
+        A_TITLE = other.tuple("Two words")
+        x_TITLE = "Two words"
+        keep(name="1 2")
+        raise KeyError(name="Two words")
+        raise KeyError({"title": "Two words"})
+        row = {"title": names.get("a"), "label": names.get("a", 3)}
+        row = {"text": T, "name": get("a", "Two words")}
+        row = {"message": names.pop("a", "Two words"), "caption": names.get("Two words")}
+        class Row:
+            size: str = "Two words"
+            row.title: str = "Two words"
+            name: str
+        """
+        self.assertEqual(self.found(source), [])
+
+    def test_built_texts_without_a_word_for_people_are_not_flagged(self):
+        source = """
+        page = "<style>\\ncolor red\\n</style><br>"
+        page = "<b>a</b>b"
+        page = "a{{ slot }}b<br>"
+        page = "a<style>x</style>b<br>"
+        page = "<script>let words</script><br>"
+        page = "<STYLE>color red</style><br>"
+        page = "<b>{bid_name}</b>"
+        clock.strftime()
+        clock.strftime(pattern)
+        clock.strftime(3)
+        clock.strftime("%H:%Mh")
+        name = f"Bid {a}" or other
+        name = other and f"Bid {a}"
+        name = other or f"Bid "
+        name = f"{a or 3}{a or b}{a and 'Open'}{a or ''}"
+        file_name = 1
+        file_name = f"{a}.{b}.pdf"
+        raise
+        """
+        self.assertEqual(self.found(source), [])
+
     def test_texts_py_itself_is_never_scanned(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             root = Path(folder) / "presentation"
@@ -753,6 +1084,21 @@ class LowerLayerUserTextTests(unittest.TestCase):
         for label, (source, expected) in cases.items():
             with self.subTest(label):
                 self.assertEqual(self.found(source), expected)
+
+    def test_a_sentence_that_names_code_is_not_for_people(self):
+        for code in (
+            "bid_uid",
+            "loadData",
+            "a=b",
+            "a<b",
+            "a>b",
+            "open()",
+            "a::b",
+            "row.close(now)",
+        ):
+            with self.subTest(code=code):
+                source = f'raise ValueError("The {code} call is not known.")'
+                self.assertEqual(self.found(source), [])
 
     def test_a_notes_tag_warning_message_is_caught_even_when_it_quotes_syntax(self):
         source = (
@@ -929,6 +1275,7 @@ class ErrorDialogGuardTests(unittest.TestCase):
                 QtWidgets.QMessageBox.question(self, TITLE, MESSAGE)
                 QtWidgets.QMessageBox.information(self, TITLE, MESSAGE)
                 box.setIcon(QtWidgets.QMessageBox.Icon.Information)
+                box.warning(self, TITLE, MESSAGE)
                 level = Severity.Critical
                 badge.set_state(MonitorState.Warning)
                 """
@@ -1067,6 +1414,20 @@ class AllowlistTests(unittest.TestCase):
             )
             self.assertEqual(guard.load_allowlist(path), {("a.py", "X")})
 
+    def test_each_list_refuses_an_entry_that_does_not_name_a_reason(self):
+        entry = {"file": "a.py", "text": "X", "kind": "Y"}
+        with tempfile.TemporaryDirectory() as folder:
+            for load, name in (
+                (guard.load_allowlist, "X"),
+                (guard.load_log_text_baseline, "X"),
+                (guard.load_error_dialog_allowlist, "Y"),
+            ):
+                with self.subTest(load=load.__name__):
+                    with self.assertRaises(ValueError):
+                        load(self.write(folder, [entry]))
+                    path = self.write(folder, [{**entry, "reason": "Brand name"}])
+                    self.assertEqual(load(path), {("a.py", name)})
+
     def test_the_command_line_check_fails_on_a_new_literal_and_names_it(self):
         with (
             patch.object(
@@ -1161,6 +1522,86 @@ class LowerLayerTextPositionTests(unittest.TestCase):
                 "Unknown export format: {}",
             ],
         )
+
+    def test_a_text_in_each_lower_position_is_caught_after_a_harmless_one(self):
+        source = """
+        logger.info("Loading")
+        found.append("The bid is not open.")
+        panel.error({"key": "The page is not open."})
+        logger.keep({"key": "The layer is not open."})
+        notes.append(f"the {name} closed.")
+        raise BidError(f"{name} is not open.")
+        Result(message=f"{name} locked")
+        TagWarning(1, 2, f"{name} wall")
+        TagWarning(1, 2, message="two words")
+        LockDetails(1, note="Locked: ")
+        progress("Loading", 3)
+        progress_callback("Saving", 3)
+        """
+        self.assertEqual(
+            self.found(source),
+            [
+                "The bid is not open.",
+                "The page is not open.",
+                "The layer is not open.",
+                "the {} closed.",
+                "{} is not open.",
+                "{} locked",
+                "{} wall",
+                "two words",
+                "Locked: ",
+                "Loading",
+                "Saving",
+            ],
+        )
+
+    def test_a_result_text_held_in_a_name_is_caught(self):
+        for keyword in ("server_message", "user_message"):
+            for source in (
+                f'text = "Locked by"\nResult({keyword}=text)\n',
+                f'def f():\n    text = "Locked by"\n    return Result({keyword}=text)\n',
+            ):
+                with self.subTest(source=source):
+                    self.assertEqual(self.found(source), ["Locked by"])
+
+    def test_a_factory_passes_its_text_on_through_each_result_keyword(self):
+        for keyword in ("error", "error_message", "message", "user_message"):
+            with self.subTest(keyword=keyword):
+                source = (
+                    f"def fail(cls, text):\n    return Result({keyword}=text)\n"
+                    'x.fail(make() or "The bid is not open.")\n'
+                )
+                self.assertEqual(self.found(source), ["The bid is not open."])
+
+    def test_texts_beside_the_lower_positions_are_not_flagged(self):
+        source = """
+        state = "Is open."
+        state = "The my_name value is bad."
+        Result(error="Locked")
+        Result(error="Locked by my_name")
+        raise make("The bid is not open.")
+        raise BidError(make("The bid is not open."))
+        TagWarning(1, 2, other="two words")
+        lists[0].append("not open now.")
+        notes.keep("not open now.")
+        notes.append("open now.")
+        notes.append("not my_name open now.")
+        logger.info({"key": "The bid is not open."})
+        other.keep("The bid is not open.")
+        progress(f"{name}")
+        on_progress(1, 2)
+        def fail(text):
+            return Result(other=text)
+        fail("The bid is not open.")
+        def refuse(uid, text):
+            return Result(message=text)
+        refuse("The bid is not open.", 1)
+        refuse(1, text=2, other="The bid is not open.")
+        def other():
+            return "Locked by: "
+        raise
+        """
+        self.assertEqual(self.found(source), [])
 
     def test_a_warning_or_note_written_for_people_into_a_list_is_caught(self):
         source = """
@@ -1277,6 +1718,11 @@ class LowerLayerBuiltTextTests(unittest.TestCase):
             self.found(source, "ost_visualizer/infrastructure/parsers/position.py"),
             [],
         )
+
+    def test_an_application_path_is_known_in_each_form(self):
+        for path in ("application/a.py", "ost_visualizer\\application\\a.py"):
+            with self.subTest(path=path):
+                self.assertEqual(self.found('x = f"{a} mm"\n', path), ["{} mm"])
 
     def test_a_default_file_name_assigned_to_a_variable_is_caught_in_every_layer(
         self,
@@ -1436,8 +1882,10 @@ class DuplicateTextTests(unittest.TestCase):
             if layer.name == "Default":
                 logger.warning("Failed to move layer")
                 return "move layer"
+            return f"Move Layer{uid}"
         '''
         self.assertEqual(self.found(source), [])
+        self.assertEqual(self.found(""), [])
 
     def test_a_constant_without_words_is_not_a_duplicate_key(self):
         found = [
@@ -1512,6 +1960,51 @@ class LogTextTests(unittest.TestCase):
         logger.info("Cache reset; retrying the read.")
         """
         self.assertEqual(self.found(source), [])
+
+    def test_each_clause_that_makes_a_log_an_explanation_is_known(self):
+        for text in (
+            "The reload failed, but the old data stays",
+            "The reload failed; the old data stays",
+            "The reload failed so the old data stays",
+            "The reload failed because the old data stays",
+            "The reload failed. The old data stays now",
+            "{} The reload failed; the old data stays",
+        ):
+            with self.subTest(text=text):
+                message = text.replace("{}", "{name}")
+                self.assertEqual(self.found(f'logger.info("{message}")'), [text])
+
+    def test_a_log_that_names_code_is_no_explanation(self):
+        for code in (
+            "bid_uid",
+            "loadData",
+            "a == b",
+            "a != b",
+            "open()",
+            "a::b",
+            "row.name",
+            "self",
+            "None",
+            "True",
+            "False",
+        ):
+            with self.subTest(code=code):
+                source = f'logger.info("The reload of {code} failed; old data stays")'
+                self.assertEqual(self.found(source), [])
+
+    def test_only_the_message_of_a_log_call_is_read(self):
+        source = """
+        logger.log("The reload failed; old data stays", level)
+        logger.log(10, name, "The reload failed; old data stays")
+        logger.info(name, "The reload failed; old data stays")
+        logger.info("a", extra="The reload failed; old data stays")
+        logger.info("%s the reload failed; the old data stays")
+        """
+        self.assertEqual(self.found(source), [])
+        self.assertEqual(
+            self.found('logger.info(msg="The reload failed; old data stays")'),
+            ["The reload failed; old data stays"],
+        )
 
     def test_a_baselined_log_text_passes_and_a_missing_one_is_stale(self):
         findings = [("a.py", 3, "Old text, kept for now.")]
@@ -1800,6 +2293,31 @@ class CrossModuleDuplicateTests(unittest.TestCase):
             ],
         )
 
+    def test_only_a_plain_text_constant_of_a_texts_module_can_be_copied(self):
+        texts = textwrap.dedent(
+            """
+            import re
+            COUNT = 3
+            MADE = make()
+            FIRST = SECOND = "The page is locked"
+            row.name = "The page is locked"
+            TYPED: str = "The page is locked"
+            RANGE = "1 2"
+            BID = "Bid locked"
+            AGAIN = "Bid locked"
+            """
+        )
+        self.assertEqual(
+            guard.find_cross_module_duplicates(texts, texts),
+            [(9, "Bid locked", "BID", "BID"), (10, "Bid locked", "AGAIN", "BID")],
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            write_files(repo, dict.fromkeys(guard.TEXTS_MODULES, texts))
+            self.assertEqual(
+                guard.texts_constants(repo), {"1 2": "RANGE", "Bid locked": "BID"}
+            )
+
     def test_the_repository_copies_no_shared_text_into_presentation(self):
         self.assertEqual(guard.scan_cross_module_duplicates(), [])
 
@@ -1845,8 +2363,99 @@ class CheckPartsTests(unittest.TestCase):
             'KIND_LABELS = dict({"a": "Wall Area"})\n',
             'KIND_LABELS = MappingProxyType({"a": "Wall Area"})\n',
             'd.getOpenFileName(p, "Open file", "C folder")\n',
+            'KIND_LABELS = {"Wall Area"}\n',
+            'KIND_LABELS = ["Wall Area"]\n',
+            'show = lambda title="Wall Area": title\n',
+            'box.addItems({"open" for a in b})\n',
+            'x = "&#169; Wall Area"\n',
+            'FILE_NAME = f"Page {a}"\n',
         ):
             self.assertSeen(source)
+
+    def test_each_name_that_marks_a_text_is_known(self):
+        for word in (
+            "LABEL",
+            "TEXT",
+            "TITLE",
+            "MESSAGE",
+            "TOOLTIP",
+            "CAPTION",
+            "HEADING",
+        ):
+            self.assertSeen(f'{word} = "Open file"\n')
+            self.assertSeen(f'A_{word} = "Open file"\n')
+            self.assertSeen(f'A_{word}S = "Open file"\n')
+        for word in (
+            "name",
+            "title",
+            "text",
+            "label",
+            "message",
+            "tooltip",
+            "caption",
+            "heading",
+        ):
+            self.assertSeen(f'def f({word}="Wall Area"): ...\n')
+            self.assertSeen(f'def f(row_{word}="Wall Area"): ...\n')
+        for word in ("text", "title", "label", "tooltip"):
+            self.assertSeen(f'f(row_{word}="open")\n')
+        for word in (
+            "CATEGORIES",
+            "LABELS",
+            "CHOICES",
+            "TITLES",
+            "ITEMS",
+            "STYLES",
+            "ORDER",
+            "OPTIONS",
+        ):
+            self.assertSeen(f'KIND_{word} = (("a", "AREA"),)\n')
+
+    def test_each_tag_marks_a_text_as_shown(self):
+        for tag in (
+            "!DOCTYPE html",
+            "html",
+            "head",
+            "body",
+            "main",
+            "meta",
+            "style",
+            "script",
+            "p",
+            "a",
+            "b",
+            "i",
+            "u",
+            "em",
+            "strong",
+            "small",
+            "code",
+            "pre",
+            "br",
+            "hr",
+            "h1",
+            "h6",
+            "ul",
+            "ol",
+            "li",
+            "table",
+            "thead",
+            "tbody",
+            "tr",
+            "td",
+            "th",
+            "span",
+            "div",
+            "img",
+            "font",
+            "section",
+        ):
+            self.assertSeen(f'page = "<{tag}>Open"\n')
+            self.assertSeen(f'page = "<{tag.upper()}>Open"\n')
+
+    def test_each_unit_after_a_value_is_read(self):
+        for unit in ("mm", "cm", "in", "ft", "px", "pt", "m"):
+            self.assertSeen(f'x = f"{{a}} {unit}"\n')
 
     def test_each_connecting_word_between_two_values_is_read(self):
         for word in (
@@ -1877,6 +2486,12 @@ class CheckPartsTests(unittest.TestCase):
             'def lock_error_text():\n    return "Locked by: "\n',
             'def f(a="The bid is not open."): ...\n',
             'def f(*, a="The bid is not open."): ...\n',
+            'warnings.append("not open now.")\n',
+            'notes.append("not open now.")\n',
+            'messages.append("not open now.")\n',
+            'raise XError(f"The bid ({a}) is not open.")\n',
+            'R(error=f"Not available ({a})")\n',
+            'notes.append(f"not open ({a}) now.")\n',
         ):
             self.assertSeen(source, path)
 
@@ -1890,7 +2505,7 @@ class CheckPartsTests(unittest.TestCase):
                     "presentation/a.py": (
                         "class Row(QLabel): ...\ndef show(text): label.setText(text)\n"
                     ),
-                    "presentation/b.py": (
+                    "presentation/view.py": (
                         'Row("Open the file")\nshow("Close the file")\n'
                     ),
                     "domain/a.py": error,
@@ -1899,6 +2514,9 @@ class CheckPartsTests(unittest.TestCase):
                     "shared/texts.py": 'A = "The bid is locked"\n',
                     "presentation/texts.py": "",
                     "domain/b.py": 'x = "The bid is locked"\n',
+                    "mcp_takeoff/a.py": f'x = "The bid is locked"\n{error}',
+                    "shared/view.py": 'x = "The bid is locked"\n',
+                    "../outside.py": 'x = "The bid is locked"\n',
                 },
             )
             shown = guard.scan(repo / "ost_visualizer" / "presentation", repo)
@@ -1912,7 +2530,8 @@ class CheckPartsTests(unittest.TestCase):
             {"domain", "application", "infrastructure"},
         )
         self.assertEqual(
-            [path for path, *_rest in copied], ["ost_visualizer/domain/b.py"]
+            [path for path, *_rest in copied],
+            ["ost_visualizer/domain/b.py", "ost_visualizer/shared/view.py"],
         )
 
     def test_the_log_the_copy_and_the_dialog_scan_read_the_files(self):
@@ -1925,8 +2544,9 @@ class CheckPartsTests(unittest.TestCase):
                     "domain/a.py": log,
                     "shared/z.py": log,
                     "shared/texts.py": 'A = "The bid is locked"\n',
-                    "presentation/texts.py": 'B = "The bid is locked"\n',
+                    "presentation/texts.py": f'B = "The bid is locked"\n{log}',
                     "presentation/a.py": "QMessageBox.warning(p, T, m)\n",
+                    "../outside.py": log,
                 },
             )
             logs = guard.scan_log_texts(repo)
@@ -1978,6 +2598,39 @@ class CheckPartsTests(unittest.TestCase):
                 status, output = self.outcome({**clean, part: findings})
                 self.assertEqual(status, 1)
                 self.assertIn("planted", output)
+
+    def test_a_repeated_a_log_and_a_copied_text_are_named_with_their_place(self):
+        clean = {
+            part: []
+            for part in (
+                "scan",
+                "scan_lower",
+                "scan_duplicate_texts",
+                "scan_log_texts",
+                "scan_error_dialogs",
+                "scan_cross_module_duplicates",
+            )
+        }
+        for part, finding, line in (
+            (
+                "scan_duplicate_texts",
+                ("a.py", 7, "planted", "NAME"),
+                "a.py:7: text repeats the texts constant NAME: 'planted'",
+            ),
+            (
+                "scan_log_texts",
+                ("a.py", 7, "planted"),
+                "a.py:7: log explanation outside the texts module: 'planted'",
+            ),
+            (
+                "scan_cross_module_duplicates",
+                (7, "planted", "A", "B"),
+                "ost_visualizer/presentation/texts.py:7: A copies B from shared/texts.py: 'planted'",
+            ),
+        ):
+            with self.subTest(part=part):
+                returns = {**clean, "load_allowlist": set(), part: [finding]}
+                self.assertIn(line, self.outcome(returns)[1].splitlines())
 
     def test_a_stale_entry_of_each_list_fails_the_command_line_check(self):
         gone = {("a.py", "planted")}

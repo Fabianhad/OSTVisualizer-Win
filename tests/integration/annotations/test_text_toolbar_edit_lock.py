@@ -604,6 +604,20 @@ class TextToolbarWaitsForTheSaveTests(_Case):
         self.press(self.plan._condition_text_bold_btn)
         self.assertEqual([save[3][0][0] for save in self.saves], ["7", "8"])
 
+    def test_a_later_save_does_not_take_the_keyboard_to_an_earlier_control(self):
+        self.open_window()
+        combo = self.plan._condition_text_size_combo
+        combo.setFocus()
+        combo.setCurrentText("24")
+        self.finish(MutationOutcomeStatus.COMMITTED)
+        self.plan.setFocus()
+        self.plan._condition_text_bold_btn.click()
+        self.assertEqual(len(self.saves), 2)
+        self.plan.clearFocus()
+        self.assertIsNone(QtWidgets.QApplication.focusWidget())
+        self.finish(MutationOutcomeStatus.COMMITTED)
+        self.assertIsNone(QtWidgets.QApplication.focusWidget())
+
 
 class LockRefusalIsAStatusMessageTests(_Case):
     """2026-12-18: a refused lock opened an Editing Unavailable dialog; it is
@@ -930,6 +944,71 @@ class DetachedWindowTextLockTests(_Case):
         self.assertEqual(len(harness.lock_requests), count + 1)
         self.answer(harness, True)
         self.assertTrue(harness.plan.request_geometry_edit_lease({"43"}))
+
+
+class RefusedTextOnBothPlansTests(_Case):
+    """The name of a new view that is refused, and a note left blank, on the main
+    plan and in the detached window."""
+
+    BOX = (10.0, 10.0, 90.0, 10.0, 90.0, 60.0, 10.0, 60.0)
+    DUPLICATE = ("Named View", "Named view should have a unique name.")
+    BLANK = ("Annotation Text", "Annotation text cannot be empty.")
+
+    def surface_of(self, window):
+        view = _annotation(ANNOTATION_TYPE_NAMED_VIEW, "43")
+        view.properties = {"Text": "Lobby"}
+        annotations = [_annotation("text", "42"), view]
+        if window == "main":
+            surface = self.surface(*annotations)
+            surface.plan.set_selection_enabled(True)
+            surface.harness.data.get_page_name = lambda _uid: "Page 1"
+            surface.plan.set_named_view_name_validator(
+                surface.handler._validate_named_view_name
+            )
+        else:
+            surface = _DetachedHarness(self, annotations=annotations)
+            surface.write.sql_collaboration_mutations = True
+            surface.window._file_path = surface.bid_ref.file_path
+            surface.window._named_views = [("43", "page-1", "Page 1", "Lobby")]
+        self.dialogs.clear()
+        return surface, TabLeavesTheInlineEditorTests.record_saves(surface.plan)
+
+    def told(self):
+        return [tuple(args[3:5]) for args in self.dialogs]
+
+    def begin_note_edit(self, surface):
+        surface.plan.set_selected_uids({"42"})
+        surface.plan._begin_text_annotation_edit("42")
+        _Surface.answer(surface, True)
+        self.assertEqual(surface.plan._editing_text_annotation_uid, "42")
+
+    def test_a_new_view_with_a_used_name_goes_when_a_note_is_edited(self):
+        for window in ("main", "detached"):
+            with self.subTest(window):
+                surface, saved = self.surface_of(window)
+                plan = surface.plan
+                self.assertTrue(plan.begin_named_view_draft(list(self.BOX), "page-1"))
+                plan._active_inline_text_item().setPlainText(" lobby ")
+                self.begin_note_edit(surface)
+                shown = {item.uid for item in plan._current_annotations.values()}
+                self.assertEqual(shown, {"42", "43"})
+                self.assertEqual(self.told(), [self.DUPLICATE])
+                self.assertEqual(saved, [])
+
+    def test_a_note_left_blank_is_told_once_and_keeps_its_text(self):
+        for window in ("main", "detached"):
+            with self.subTest(window):
+                surface, saved = self.surface_of(window)
+                plan = surface.plan
+                self.begin_note_edit(surface)
+                item = plan._active_inline_text_item()
+                item.setPlainText("  ")
+                plan._finish_active_inline_text_edit(commit=True)
+                self.assertEqual(self.told(), [self.BLANK])
+                self.assertIs(self.dialogs[0][2], plan)
+                self.assertEqual(item.toPlainText(), "Hello")
+                self.assertFalse(plan.is_text_annotation_inline_edit_active())
+                self.assertEqual(saved, [])
 
 
 class TabLeavesTheInlineEditorTests(_Case):

@@ -246,7 +246,7 @@ class AiChangesetApprovalController(QtCore.QObject):
             self._close(uid)
             self.changeset_finished.emit(uid, STATUS_APPLIED)
             return
-        self._store.mark_failed(uid)
+        self._store.mark_failed(uid, outcome.code)
         self._report(
             uid,
             outcome.message

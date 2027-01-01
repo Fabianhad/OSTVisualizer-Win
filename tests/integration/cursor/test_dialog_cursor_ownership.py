@@ -19,7 +19,7 @@ from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
 )
 from tests.helpers import skips
 from tests.integration.cursor.cursor_trace_support import (
-    NativeCursor,
+    MessagePointer,
     _CursorTrace as _cursor_trace_support__CursorTrace,
 )
 from tests.presentation.dialogs.cover_sheet.path_support import (
@@ -57,12 +57,14 @@ class DialogCursorOwnershipTests(unittest.TestCase):
         self.app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         self.app.processEvents()
         self.app.setStyle(self.original_style)
-        if self.app.platformName() == "windows":
+        if self.original_position is not None and self.app.platformName() == "windows":
             QtGui.QCursor.setPos(self.original_position)
 
-    def _host(self):
+    def _host(self, *, out_of_reach=False):
         window = QtWidgets.QWidget()
-        if self.app.platformName() == "windows":
+        if out_of_reach:
+            self._keep_out_of_reach(window)
+        elif self.app.platformName() == "windows":
             window.setWindowFlag(QtCore.Qt.WindowType.WindowStaysOnTopHint, True)
         self.windows.append(window)
         layout = QtWidgets.QVBoxLayout(window)
@@ -86,9 +88,16 @@ class DialogCursorOwnershipTests(unittest.TestCase):
         layout.addWidget(button)
         window.resize(900, 600)
         window.show()
-        window.activateWindow()
+        if not out_of_reach:
+            window.activateWindow()
         self.app.processEvents()
         return window, tabs, projects, text, button
+
+    def _keep_out_of_reach(self, window):
+        """Place a window outside every monitor and never activate it."""
+        window.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        desktop = self.app.primaryScreen().virtualGeometry()
+        window.move(desktop.right() + 200, desktop.top() + 50)
 
     def _assert_no_promotion(self, widgets):
         for widget in widgets:
@@ -170,16 +179,14 @@ class DialogCursorOwnershipTests(unittest.TestCase):
 
     @skips.requires_native_windows_qt
     def test_native_cursor_recovers_after_delayed_cover_sheet_cycles(self):
-        native = NativeCursor()
+        self.original_position = None
+        native = MessagePointer()
         arrow = native.arrow
         ibeam = native.ibeam
 
         def hover(widget, expected):
-            handle = native.hover(widget, lambda current: current == expected)
-            self.trace.record(widget, "native-hover-settled")
-            self.assertIsNone(
-                native.covering_process(), "another window covers the test window"
-            )
+            handle = native.enter(widget)
+            self.trace.record(widget, "native-hover")
             self.assertEqual(
                 native.name(handle), native.name(expected), list(self.trace.records)
             )
@@ -191,7 +198,8 @@ class DialogCursorOwnershipTests(unittest.TestCase):
             if style not in available:
                 continue
             self.app.setStyle(available[style])
-            window, tabs, projects, text, button = self._host()
+            window, tabs, projects, text, button = self._host(out_of_reach=True)
+            self.assertFalse(native.in_reach(window))
             # Observe only these live hosts, not partially destructed dialog
             # children whose QWidget.window() is unsafe during teardown.
             for widget in (
@@ -203,7 +211,6 @@ class DialogCursorOwnershipTests(unittest.TestCase):
             ):
                 widget.installEventFilter(self.trace)
                 self.traced_widgets.append(widget)
-            self.assertTrue(QTest.qWaitForWindowExposed(window))
             for cycle in range(3):
                 with self.subTest(style=style, cycle=cycle):
                     projects.schedule_rename("project-1", "C:/jobs/test.mdb")
@@ -225,8 +232,10 @@ class DialogCursorOwnershipTests(unittest.TestCase):
                     dialog = CoverSheetDialog(
                         _FakeIconProvider(), window, _cover_sheet_data()
                     )
+                    self._keep_out_of_reach(dialog)
                     QtCore.QTimer.singleShot(50, dialog.reject)
                     dialog.exec()
+                    self.assertFalse(native.in_reach(dialog))
                     delete(dialog)
                     hover(button, arrow)
                     hover(projects.top_tree.viewport(), arrow)
@@ -237,4 +246,8 @@ class DialogCursorOwnershipTests(unittest.TestCase):
                     button.setFocus()
                     hover(button, arrow)
                     tabs.setCurrentIndex(0)
+                    if isValid(editor):
+                        QTest.keyClick(editor, QtCore.Qt.Key.Key_Escape)
+                    self.app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+                    self.assertFalse(isValid(editor))
             window.close()

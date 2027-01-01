@@ -43,6 +43,7 @@ from ...application.dtos.mesh_geometry_dto import (
     MeshSceneIdentity,
     normalize_scene_page_uids,
 )
+from ...application.dtos.name_changed_error import NameChangedError
 from ...application.dtos.page_write_errors import (
     PAGE_DELETE_WOULD_LEAVE_NO_PAGE,
     PageScaleRangeError,
@@ -79,9 +80,7 @@ from ...shared.texts import (
     PROJECT_OPERATIONS_SERVICE_MESSAGE_THE_BID_COULD_NOT_BE_OPENED,
     PROJECT_READ_SERVICE_LOG_JOB_STATUS_OF_A_BID_IN,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN,
     WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
 )
 from ..components.mesh_view import SceneFrameState
@@ -136,6 +135,7 @@ from ..texts import (
     LAYERS_DIALOG_TITLE_DELETE_LAYER,
     LAYERS_DIALOG_TITLE_MOVE_LAYER,
     LAYERS_DIALOG_TITLE_RENAME_LAYER,
+    LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED,
     UI_EVENT_COORDINATOR_LABEL_A_CONDITION,
     UI_EVENT_COORDINATOR_LABEL_A_CONDITION_FOLDER,
     UI_EVENT_COORDINATOR_LABEL_A_CONDITION_TYPE,
@@ -229,10 +229,16 @@ from ..texts import (
     UI_EVENT_COORDINATOR_TITLE_SET_SCALE,
     UI_EVENT_COORDINATOR_TITLE_SQL_SYNCHRONIZATION,
 )
+from ..utils.changed_name import (
+    shown_name,
+    tell_changed_name,
+    with_shown_names,
+)
 from ..utils.dialog import save_result_refresh_failed
 from ..utils.image_show_mode import SHOW_BOTH, SHOW_ORIGINAL, SHOW_OVERLAY
 from ..utils.lock_refusal import (
     EDIT_LEASE_REFUSED,
+    cancellation_reason,
     local_refusal_result,
     lock_holder_refusal_message,
     locked_bid_save_message,
@@ -258,7 +264,11 @@ from ..utils.overlay_context_menu import (
 )
 from ..utils.qt_callback_bridge import QtVoidCallback
 from ..utils.qt_lifecycle import delete_later_if_valid
-from ..utils.saved_entry_list import SavedEntryList, created_condition_types
+from ..utils.saved_entry_list import (
+    SavedEntryList,
+    created_condition_types,
+    nothing_to_note,
+)
 from ..utils.uncertain_save import raise_uncertain_save, save_or_reload
 from ..utils.view_context_menu import build_selected_takeoff_context_state
 from ..visualization.assets.tower_crane_models import tower_crane_catalog
@@ -338,24 +348,18 @@ _HELD_SAVE_STATES = frozenset(
         SynchronizationState.RECONCILIATION_REQUIRED.value,
     }
 )
-_CONNECTION_REFUSALS = frozenset(
-    {
-        SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
-        SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
-        SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN,
-    }
-)
 
 
 def _lost_to_the_connection(result: QueuedMutationResult) -> bool:
-    return result.connection_lost or (
-        result.outcome_status
-        in {
-            MutationOutcomeStatus.CANCELLED_BEFORE_START,
-            MutationOutcomeStatus.REJECTED,
-        }
-        and result.rejection_reason is None
-        and result.message in _CONNECTION_REFUSALS
+    return (
+        result.connection_lost
+        or bool(cancellation_reason(result))
+        or (
+            result.outcome_status == MutationOutcomeStatus.REJECTED
+            and result.rejection_reason is None
+            and result.message
+            == SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR
+        )
     )
 
 
@@ -752,7 +756,7 @@ class UIEventCoordinator:
                 self._condition_handler.on_create_folder_requested
             )
             sidebar.folder_renamed.connect(self._condition_handler.on_folder_renamed)
-            sidebar.typed_name_lost.connect(self._tell_change_stopped_by_bid_lock)
+            sidebar.typed_name_lost.connect(self._tell_typed_name_lost)
             sidebar.typed_name_dropped.connect(self._tell_typed_name_dropped)
             sidebar.read_again_requested.connect(self._read_condition_folders_again)
             sidebar.folder_delete_requested.connect(
@@ -921,7 +925,7 @@ class UIEventCoordinator:
             sidebar.layers_show_all.connect(self._on_layers_show_all)
             sidebar.layer_moved.connect(self._on_layer_moved)
             sidebar.layer_renamed.connect(self._on_layer_renamed)
-            sidebar.typed_name_lost.connect(self._tell_change_stopped_by_bid_lock)
+            sidebar.typed_name_lost.connect(self._tell_typed_name_lost)
             sidebar.typed_name_dropped.connect(self._tell_typed_name_dropped)
             sidebar.read_again_requested.connect(self._read_layers_panel_again)
 
@@ -1059,6 +1063,9 @@ class UIEventCoordinator:
         self._plan_texture_provider = provider
         for view in self._native_3d_views():
             view.set_plan_texture_provider(provider)
+
+    def set_page_size_provider(self, provider) -> None:
+        self.visualization_service.set_page_size_provider(provider)
 
     def _native_3d_views(self) -> tuple:
         return tuple(
@@ -1493,9 +1500,9 @@ class UIEventCoordinator:
         self._tell_change_stopped_by_bid_lock(bid_ref)
         return False
 
-    def _tell_change_stopped_by_bid_lock(self, bid_ref: BidRef | None = None) -> None:
+    def _tell_change_stopped_by_bid_lock(self, bid_ref: BidRef | None = None) -> bool:
         if not self.ui_access_manager.is_bid_locked():
-            return
+            return False
         selected = self.ui_state_manager.get_selected_bid_ref()
         if (
             selected
@@ -1505,6 +1512,12 @@ class UIEventCoordinator:
             )
         ):
             self.tell_bid_locked_before_the_save()
+            return True
+        return False
+
+    def _tell_typed_name_lost(self) -> None:
+        if not self._tell_change_stopped_by_bid_lock():
+            self._tell_typed_name_dropped()
 
     def _tell_typed_name_dropped(self) -> None:
         self._on_status_notice(
@@ -1871,7 +1884,7 @@ class UIEventCoordinator:
             )
         ):
             if not self.project_operations.navigation_load_in_progress():
-                self.handle_bid_selection(bid_ref, force=True)
+                self.handle_bid_selection(bid_ref, force=True, keep_view=True)
             return
         self._sidebar.load_bid_layers_sidebar()
         if self._sidebar.bid_layers_sidebar.is_unread:
@@ -2986,6 +2999,9 @@ class UIEventCoordinator:
                 parent=self.main_window,
                 job_statuses=job_statuses,
                 callbacks=JobStatusesDialogCallbacks(
+                    event_bus=self.event_bus,
+                    database_id=file_path,
+                    reload_fn=read_job_statuses,
                     used_uids_fn=lambda: (
                         self.project_data
                         if uses_sql_queue
@@ -3045,17 +3061,18 @@ class UIEventCoordinator:
                 if uses_sql_queue
                 else self._project_read_service.read_cdn_types(file_path)
             )
-            if values is None:
-                show_warning(
-                    self.main_window,
-                    UI_EVENT_COORDINATOR_TITLE_CONDITION_TYPES,
-                    UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ,
-                )
-                return None
-            return list(values.values())
+            return None if values is None else list(values.values())
+
+        def tell_unread():
+            show_warning(
+                self.main_window,
+                UI_EVENT_COORDINATOR_TITLE_CONDITION_TYPES,
+                UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ,
+            )
 
         condition_types = read_condition_types()
         if condition_types is None:
+            tell_unread()
             return
         resources = (
             *resources,
@@ -3076,22 +3093,26 @@ class UIEventCoordinator:
         def build_dialog():
             condition_types = read_condition_types()
             if condition_types is None:
+                tell_unread()
                 return None
+            shown_types = SavedEntryList(
+                read_condition_types, tell_unread, condition_types
+            )
 
             def reload_condition_types():
-                nonlocal condition_types
-                values = read_condition_types()
-                if values is not None:
-                    condition_types = values
-                return condition_types
+                if shown_types.read() is None:
+                    tell_unread()
+                return shown_types.entries
 
             def save_condition_types(changes):
-                nonlocal condition_types
-                created_uids = self._save_master_condition_types(file_path, changes)
-                condition_types = [
-                    *condition_types,
-                    *created_condition_types(changes, created_uids or {}),
-                ]
+                created_uids = self._save_master_condition_types(
+                    file_path,
+                    with_shown_names(changes, shown_types.entries),
+                    shown_types.note_told,
+                )
+                created = created_condition_types(changes, created_uids or {})
+                if created:
+                    shown_types.keep([*shown_types.entries, *created])
                 return created_uids
 
             return ConditionTypesDialog(
@@ -3277,7 +3298,7 @@ class UIEventCoordinator:
 
             def insert_layer(name, after_sequence):
                 layer_uid = self._insert_default_layer_from_dialog(
-                    file_path, name, after_sequence
+                    file_path, name, after_sequence, shown_layers.note_told
                 )
                 if layer_uid:
                     saved = BidLayer(
@@ -3314,7 +3335,10 @@ class UIEventCoordinator:
                     ),
                     update_name_fn=lambda layer_uid, name: (
                         self._update_default_layer_name_from_dialog(
-                            file_path, layer_uid, name
+                            file_path,
+                            layer_uid,
+                            name,
+                            shown_name(shown_layers.entries, layer_uid),
                         )
                     ),
                     move_fn=lambda layer_uid, neighbor_uid: (
@@ -3602,7 +3626,9 @@ class UIEventCoordinator:
             )
         return result
 
-    def _save_master_condition_types(self, file_path: str, changes) -> dict | None:
+    def _save_master_condition_types(
+        self, file_path: str, changes, note_told: Callable[[], None] = nothing_to_note
+    ) -> dict | None:
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return None
         result = self.save_for_dialog(
@@ -3614,12 +3640,14 @@ class UIEventCoordinator:
         if not result.write_success:
             return None
         if result.refresh_failed:
+            message = UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED
+            if changes.get("new"):
+                message = (
+                    UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPE_WAS_CREATED_BUT_THE
+                )
+                note_told()
             show_warning(
-                self.main_window,
-                UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR,
-                UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPE_WAS_CREATED_BUT_THE
-                if changes.get("new")
-                else UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED,
+                self.main_window, UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR, message
             )
         return result.value
 
@@ -3699,7 +3727,11 @@ class UIEventCoordinator:
         return result
 
     def _insert_default_layer_from_dialog(
-        self, file_path: str, name: str, after_sequence: int
+        self,
+        file_path: str,
+        name: str,
+        after_sequence: int,
+        note_told: Callable[[], None] = nothing_to_note,
     ) -> str | None:
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return None
@@ -3717,6 +3749,7 @@ class UIEventCoordinator:
                 UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR,
                 UI_EVENT_COORDINATOR_MESSAGE_THE_DEFAULT_LAYER_WAS_CREATED_BUT,
             )
+            note_told()
         return str(result.value)
 
     def _delete_default_layers_from_dialog(self, file_path: str, layer_uids: list):
@@ -3754,14 +3787,14 @@ class UIEventCoordinator:
         )
 
     def _update_default_layer_name_from_dialog(
-        self, file_path: str, layer_uid: str, name: str
+        self, file_path: str, layer_uid: str, name: str, shown: str | None = None
     ) -> bool:
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return False
         return self.save_for_dialog(
             file_path,
             lambda: self._project_write_service.update_default_layer_name(
-                file_path, layer_uid, name
+                file_path, layer_uid, name, shown
             ),
         )
 
@@ -3818,6 +3851,30 @@ class UIEventCoordinator:
         self._toolbar.refresh()
         return False
 
+    def _drop_names_typed_for_the_replaced_bid(self) -> None:
+        # The new bid can have a condition or layer of the same number.
+        for sidebar in (
+            self._sidebar.conditions_sidebar,
+            self._sidebar.bid_layers_sidebar,
+        ):
+            if sidebar is not None:
+                sidebar.clear()
+
+    def _forget_replaced_bid_once_no_window_is_open(self) -> None:
+        if self._is_cleaning_up:
+            return
+        window = QtWidgets.QApplication.activeModalWidget()
+        if isinstance(window, QtWidgets.QDialog):
+            # An open window still shows the replaced bid and can save it.
+            window.finished.connect(
+                self._forget_replaced_bid_once_no_window_is_open,
+                QtCore.Qt.ConnectionType.QueuedConnection,
+            )
+            return
+        self.project_data.forget_replaced_bid()
+        if self._undo_service:
+            self._undo_service.drop_steps_of_replaced_bids()
+
     def _prepare_for_modal_mutation_error(self, database_id: str) -> None:
         if database_id != self.project_data.get_current_file_path():
             return
@@ -3867,7 +3924,11 @@ class UIEventCoordinator:
             return
         if self._tell_if_refused_by_bid_lock(result):
             return
-        if _is_stale_write(result) or result.outlasted_a_close:
+        if (
+            _is_stale_write(result)
+            or result.outlasted_a_close
+            or self._tell_if_session_lost(result)
+        ):
             return
         holder_message = lock_holder_refusal_message(result)
         if holder_message:
@@ -4130,6 +4191,9 @@ class UIEventCoordinator:
                 if file_path == self.project_data.get_current_file_path():
                     if self._undo_service:
                         self._undo_service.clear()
+                    if self.project_data.is_open_bid_replaced():
+                        self._drop_names_typed_for_the_replaced_bid()
+                    self._forget_replaced_bid_once_no_window_is_open()
                     self._prepare_for_modal_mutation_error(file_path)
                     if self._selected_takeoff_uids:
                         self._sync_selection(self._SOURCE_MODEL, [])
@@ -4301,7 +4365,12 @@ class UIEventCoordinator:
         *,
         unsaved_change: bool = False,
         repeated: bool = False,
+        still_true: Callable[[], bool] | None = None,
     ) -> None:
+        if still_true is not None:
+            if self._status_panel:
+                self._status_panel.show_notice_when_free(message, still_true)
+            return
         _show_notice(
             self._status_panel,
             message,
@@ -5109,21 +5178,18 @@ class UIEventCoordinator:
     ) -> None:
         if blocks_database:
             self._sql_collaboration.enter_conflict(database_id, message)
-        else:
-            resource = ResourceRef(
-                resource_type,
-                resource_id,
-                int(bid_uid) if bid_uid else None,
-            )
-            if not (draft_id or allowed_actions):
-                self._report_dropped_stale_write(
-                    database_id, resource, message, dependency
-                )
-                return
-            self._stale_write_recoveries = self._stale_write_recoveries | {database_id}
-            self._sql_collaboration.enter_resource_conflict(
-                database_id, resource, message
-            )
+            self._tell_lost_session(message)
+            return
+        resource = ResourceRef(
+            resource_type,
+            resource_id,
+            int(bid_uid) if bid_uid else None,
+        )
+        if not (draft_id or allowed_actions):
+            self._report_dropped_stale_write(database_id, resource, message, dependency)
+            return
+        self._stale_write_recoveries = self._stale_write_recoveries | {database_id}
+        self._sql_collaboration.enter_resource_conflict(database_id, resource, message)
         actions = tuple(
             ConflictResolutionAction(action) for action in (allowed_actions or ())
         )
@@ -5154,6 +5220,23 @@ class UIEventCoordinator:
             if draft_id:
                 self._sql_collaboration.discard_local_draft(database_id, draft_id)
             self._reload_sql_database(database_id)
+
+    def _tell_if_session_lost(self, result: QueuedMutationResult) -> bool:
+        conflict = result.conflict
+        if conflict is None or conflict.kind != SynchronizationConflictKind.SESSION:
+            return False
+        self._tell_lost_session(conflict.reason)
+        return True
+
+    def _tell_lost_session(self, reason: str) -> None:
+        self._on_status_notice(
+            LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED.format(
+                reason=reason
+                or UI_EVENT_COORDINATOR_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION
+            ),
+            unsaved_change=True,
+            repeated=True,
+        )
 
     def _queued_behind_stale_write(
         self, database_id: str, result: QueuedMutationResult
@@ -5261,6 +5344,8 @@ class UIEventCoordinator:
         hierarchy = self.project_data.get_hierarchy()
         loaded_files = build_loaded_files(hierarchy)
         self._cache_bid_data(loaded_files)
+        if self._undo_service:
+            self._undo_service.drop_steps_of_replaced_bids()
         if rebuild_project_tree:
             self.main_window.project_view.build_complete_structure(loaded_files)
 
@@ -5689,7 +5774,13 @@ class UIEventCoordinator:
         if selected_pages and live_surfaces:
             self._plan_view_signaler.request()
 
-    def handle_bid_selection(self, bid_ref: BidRef | None, force: bool = False) -> None:
+    def handle_bid_selection(
+        self,
+        bid_ref: BidRef | None,
+        force: bool = False,
+        *,
+        keep_view: bool = False,
+    ) -> None:
         prev_bid_ref = self.ui_state_manager.get_selected_bid_ref()
         if (
             bid_ref
@@ -5748,6 +5839,13 @@ class UIEventCoordinator:
         if not self._nav.begin_bid_load(has_loaded_file):
             self._sync_page_info_status()
             return
+        if (
+            not force
+            and bid_ref == prev_bid_ref
+            and self.project_data.are_bid_layers_unread()
+        ):
+            keep_view = True
+        kept_pages = self.project_data.get_all_pages() if keep_view else None
         try:
             self.project_operations.request_load_bid(
                 bid_ref,
@@ -5757,6 +5855,7 @@ class UIEventCoordinator:
                     prev_current_file_path,
                     success,
                     message,
+                    kept_pages,
                 ),
             )
             self._sync_page_info_status()
@@ -5790,6 +5889,7 @@ class UIEventCoordinator:
         prev_current_file_path: str | None,
         load_success: bool,
         load_error: str,
+        kept_pages: list[Page] | None = None,
     ) -> None:
         if self._is_cleaning_up:
             return
@@ -5811,11 +5911,17 @@ class UIEventCoordinator:
             return
         if prev_bid_ref and bid_ref.file_path != prev_bid_ref.file_path:
             self._sql_collaboration.update_presence(prev_bid_ref.file_path, None, None)
+        kept_takeoff_uids = (
+            [] if kept_pages is None else list(self._selected_takeoff_uids)
+        )
         self._prepare_plan_for_authoritative_refresh()
         if self._plan_view_handler is not None:
             self._plan_view_handler.hide_pending_takeoff_placement_previews()
         self._placement.force_exit()
         self.ensure_select_mode()
+        if kept_pages is not None:
+            self._show_bid_read_again(bid_ref, kept_pages, kept_takeoff_uids)
+            return
         self.ui_state_manager.set_bid_selection(bid_ref)
         self._reset_takeoff_workspace_state()
         self._sync_collaboration_status(
@@ -5841,6 +5947,27 @@ class UIEventCoordinator:
         if self._tab_widget and self._tab_widget.currentIndex() == TAB_INDEX_TAKEOFF:
             self._activate_takeoff_workspace()
         self._sync_page_info_status()
+
+    def _show_bid_read_again(
+        self, bid_ref: BidRef, kept_pages: list[Page], kept_takeoff_uids: list[str]
+    ) -> None:
+        for kept in kept_pages:
+            page = self.project_data.get_page(kept.uid)
+            if page is not None and kept.zoom_fac > 0:
+                page.zoom_fac = kept.zoom_fac
+                page.current_x = kept.current_x
+                page.current_y = kept.current_y
+        self._nav.start_refresh(
+            self.ui_state_manager,
+            self._placement,
+            selected_area_uid=self.ui_state_manager.selected_area_uid,
+        )
+        self._begin_mesh_views_for_bid_load(bid_ref)
+        self._mark_mesh_scene_dirty(self.ui_state_manager.selected_page_uids)
+        self._finish_refresh()
+        self._sync_selection(self._SOURCE_MODEL, kept_takeoff_uids)
+        self._flush_dirty_mesh_refresh_if_needed()
+        self.main_window.refresh_detached_plan_views()
 
     def handle_page_selection(self, page_uids: list[str]) -> None:
         if self._nav.is_refreshing:
@@ -7859,7 +7986,11 @@ class UIEventCoordinator:
                 self._update_plan_view(active_page_uid)
                 return
         conditions = self.project_data.get_bid_conditions()
-        if all_layers and self.plan_view.apply_all_layer_visibility(show, conditions):
+        if all_layers and self.plan_view.apply_all_layer_visibility(
+            show,
+            conditions,
+            annotations_without_a_layer=self.project_data.is_annotation_layer_visible(),
+        ):
             return
         if not all_layers and all(
             self.plan_view.apply_layer_visibility(shown_uid, show, conditions)
@@ -7973,10 +8104,11 @@ class UIEventCoordinator:
                 == MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED
                 and result.created_resource_ids
             ):
-                self.project_data.add_saved_layer(
-                    bid_ref, result.created_resource_ids[0], name, after_sequence
-                )
-            self._sidebar.load_bid_layers_sidebar_from_memory()
+                layer_uid = result.created_resource_ids[0]
+                self.show_saved_layer(bid_ref, layer_uid, name, after_sequence)
+                sidebar.set_pending_selection(layer_uid)
+            else:
+                self._sidebar.load_bid_layers_sidebar_from_memory()
             if not told:
                 self.present_queued_mutation_error(
                     result.database_id,
@@ -8263,11 +8395,11 @@ class UIEventCoordinator:
             return True
         if any(not show for show in requested.values()):
             self._suspend_active_layer_tool()
-        changed_page_uids = set()
         for layer_uid, show in requested.items():
-            changed_page_uids.update(
-                self.project_data.update_layer_visibility(layer_uid, show)
-            )
+            self.project_data.update_layer_visibility(layer_uid, show)
+        self.project_data.set_bid_layer_visibility(
+            self.project_data.get_bid_layer_snapshot()
+        )
         self._update_native_page_textures()
         self.event_bus.publish(
             AppEvents.LAYER_VISIBILITY_CHANGED,
@@ -8281,15 +8413,7 @@ class UIEventCoordinator:
         self._refresh_conditions_sidebar_layer_visibility_from_memory(
             update_summary=False
         )
-        requested_values = set(requested.values())
-        if len(requested_values) == 1:
-            self._apply_layer_visibility_to_current_plan_view(
-                "",
-                requested_values.pop(),
-                changed_page_uids=sorted(changed_page_uids),
-                all_layers=True,
-            )
-        elif self.ui_state_manager.active_page_uid:
+        if self.ui_state_manager.active_page_uid:
             self._update_plan_view(self.ui_state_manager.active_page_uid)
         self._request_or_defer_mesh_refresh(self.project_data.get_selected_page_uids())
         self._load_condition_summary()
@@ -8379,7 +8503,9 @@ class UIEventCoordinator:
         elif not result.write_success:
             self._tell_refused_access_save(bid_ref, ("layer", layer_uid))
 
-    def _on_layer_renamed(self, layer_uid: str, new_name: str) -> None:
+    def _on_layer_renamed(
+        self, layer_uid: str, new_name: str, shown: str | None = None
+    ) -> None:
         if not self._page_edit_allowed_or_lock_told():
             return
         bid_ref = self.ui_state_manager.get_selected_bid_ref()
@@ -8410,7 +8536,7 @@ class UIEventCoordinator:
             result = self.save_or_reload(
                 bid_ref.file_path,
                 lambda: write_svc.update_layer_name_result(
-                    bid_ref.file_path, layer_uid, new_name
+                    bid_ref.file_path, layer_uid, new_name, shown
                 ),
             )
             if result is None:
@@ -8418,6 +8544,7 @@ class UIEventCoordinator:
                 return
             success = bool(result)
             if result.refresh_failed:
+                self._sidebar.bid_layers_sidebar.set_layer_name(layer_uid, new_name)
                 show_warning(
                     self.main_window,
                     UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR,
@@ -8426,6 +8553,11 @@ class UIEventCoordinator:
                 return
             if not success:
                 self._tell_refused_access_save(bid_ref, ("layer", layer_uid))
+        except NameChangedError as error:
+            write_svc.reload_and_notify(bid_ref.file_path)
+            tell_changed_name(
+                self.main_window, UI_EVENT_COORDINATOR_TITLE_RENAME_LAYER, error
+            )
         except Exception as exc:
             show_warning(
                 self.main_window,

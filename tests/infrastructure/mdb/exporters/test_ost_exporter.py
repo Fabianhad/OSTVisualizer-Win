@@ -414,14 +414,17 @@ class OstExporterRelationshipTests(unittest.TestCase):
             elem.get("Name") for elem in root.findall("./Bid/BidHotLinks/BidHotLink")
         ]
         self.assertEqual(named_view_names, ["Valid"])
-        self.assertEqual(hotlink_names, ["Valid Link"])
+        self.assertEqual(hotlink_names, ["Orphan Layer", "Orphan Target", "Valid Link"])
         self.assertEqual(
             [elem.get("UID") for elem in root.findall("./Bid/BidNamedViews/*")],
             ["30"],
         )
         self.assertEqual(
-            [elem.get("UID") for elem in root.findall("./Bid/BidHotLinks/*")],
-            ["40"],
+            [
+                (elem.get("UID"), elem.get("BidPageViewUID"), elem.get("BidLayerUID"))
+                for elem in root.findall("./Bid/BidHotLinks/*")
+            ],
+            [("43", "30", "0"), ("41", "0", None), ("40", "30", None)],
         )
 
     def test_ost_export_matches_reference_xml_shape_for_core_sections(self):
@@ -3139,7 +3142,7 @@ class LeftOutRowsTests(unittest.TestCase):
         return result.warnings
 
     def test_one_item_with_a_missing_reference_is_named_by_its_kind(self):
-        folder = {"UID": "4", "BidUID": "1", "ParentUID": "99"}
+        folder = {"UID": "4", "BidUID": "99", "ParentUID": "0"}
         for table, kind in (
             ("BidConditionFolders", "condition folders"),
             ("BidPageFolders", "page folders"),
@@ -3202,6 +3205,117 @@ class LeftOutRowsTests(unittest.TestCase):
                     "other records (1)."
                 ),
                 _REMOVED_CHARACTERS,
+            ),
+        )
+
+    def test_a_condition_without_its_layer_keeps_its_takeoffs_and_quantities(self):
+        raw_data = RawBidData(
+            bid_row={"UID": "1", "JobName": "Bid"},
+            bid_tables={
+                "BidPages": [{"UID": "3", "BidUID": "1", "BidPageFolderUID": "99"}],
+                "BidConditions": [
+                    {
+                        "UID": "5",
+                        "BidUID": "1",
+                        "Name": "Slab",
+                        "Type": str(Condition.TYPE_COUNT),
+                        "Quantity1": str(CALC_COUNT),
+                        "BidLayerUID": "99",
+                        "BidConditionFolderUID": "98",
+                    }
+                ],
+            },
+            page_tables={
+                "BidTakeoffs": [
+                    {
+                        "UID": "7",
+                        "BidUID": "1",
+                        "BidPageUID": "3",
+                        "BidConditionUID": "5",
+                        "BidAreaUID": "97",
+                        "Position": "1.0;2.0;",
+                    }
+                ]
+            },
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "slab.ost"
+            with self.assertLogs(ost_exporter_module.logger, "WARNING") as logs:
+                result = OstExporter(uom_service).export(raw_data, str(path))
+            self.assertTrue(result.success, result.error_message)
+            bid = parse_xml_file(path).getroot().find("Bid")
+        self.assertEqual(
+            result.warnings,
+            (
+                (
+                    "4 links were removed from the file because they refer to data that "
+                    "is missing from this bid: condition folders (1), page folders (1), "
+                    "layers (1), areas (1). The items themselves were exported."
+                ),
+            ),
+        )
+        (log,) = logs.output
+        self.assertIn("'BidLayers': 1", log)
+        self.assertNotIn("Slab", log)
+        self.assertNotIn("slab.ost", log)
+        (slab,) = bid.iter("BidCondition")
+        self.assertEqual((slab.get("Name"), slab.get("BidLayerUID")), ("Slab", "0"))
+        self.assertEqual(slab.get("BidConditionFolderUID"), "0")
+        (total,) = slab.iter("BidAreaCondition")
+        self.assertEqual((total.get("AreaUID"), total.get("Quantity1")), ("0", "1"))
+        (page,) = bid.iter("BidPage")
+        self.assertEqual(page.get("BidPageFolderUID"), "0")
+        (takeoff,) = page.iter("BidTakeoff")
+        self.assertEqual(takeoff.get("BidAreaUID"), "0")
+        self.assertEqual(raw_data.bid_tables["BidConditions"][0]["BidLayerUID"], "99")
+
+    def test_one_removed_link_is_told_in_the_same_warning_as_a_left_out_item(self):
+        note = {"BidUID": "1", "BidLayerUID": "99"}
+        with self.assertLogs(ost_exporter_module.logger, "WARNING"):
+            warnings = self._warnings(
+                bid_tables={"BidPages": [{"UID": "3", "BidUID": "1"}]},
+                page_tables={
+                    "BidTexts": [
+                        {"UID": "5", "BidPageUID": "3", **note},
+                        {"UID": "6", "BidPageUID": "98", **note},
+                        {"UID": "7", "BidPageUID": "0", **note},
+                    ]
+                },
+            )
+        self.assertEqual(
+            warnings,
+            (
+                (
+                    "2 items were left out of the file because they refer to data that "
+                    "is missing from this bid: annotations (2). 1 link was removed from "
+                    "the file because it refers to data that is missing from this bid: "
+                    "layers (1). The item itself was exported."
+                ),
+            ),
+        )
+
+    def test_only_links_of_exported_items_are_counted_each_one_by_one(self):
+        hotlink = {"BidUID": "1", "BidLayerUID": "99"}
+        with self.assertLogs(ost_exporter_module.logger, "WARNING"):
+            warnings = self._warnings(
+                bid_tables={
+                    "BidPages": [{"UID": "3", "BidUID": "1"}],
+                    "BidHotLinks": [
+                        {"UID": "5", "BidPageUID": "3", **hotlink},
+                        {"UID": "6", "BidPageUID": "3", **hotlink},
+                        {"UID": "7", "BidPageUID": "98", **hotlink},
+                    ],
+                },
+            )
+        self.assertEqual(
+            warnings,
+            (
+                (
+                    "1 item was left out of the file because it refers to data that is "
+                    "missing from this bid: hotlinks (1). 2 links were removed from the "
+                    "file because they refer to data that is missing from this bid: "
+                    "layers (2). The items themselves were exported."
+                ),
             ),
         )
 

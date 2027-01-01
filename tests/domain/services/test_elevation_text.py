@@ -5,7 +5,6 @@ from ost_visualizer.domain.services.elevation_text import (
     ELEVATION_TEXT_PATTERNS,
     elevation_text_inches,
     is_elevation_text,
-    is_strippable_elevation_text,
 )
 from ost_visualizer.infrastructure.parsers.position_parser import (
     clear_caches,
@@ -20,22 +19,25 @@ class ElevationTextTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertTrue(is_elevation_text(text))
 
-    def test_feet_alone_is_not_valid_for_derivation_but_is_strippable(self):
-        for text in ("5'", "-4'", "5\u2032", "5' "):
+    def test_feet_alone_is_read_as_whole_feet(self):
+        for text, inches in (
+            ("10'", 120.0),
+            ("-4'", -48.0),
+            ("5\u2032", 60.0),
+            ("5' ", 60.0),
+            ("0'", 0.0),
+        ):
             with self.subTest(text=text):
-                self.assertFalse(is_elevation_text(text))
-                self.assertTrue(is_strippable_elevation_text(text))
+                self.assertTrue(is_elevation_text(text))
+                self.assertEqual(elevation_text_inches(text), inches)
 
-    def test_everything_valid_is_strippable(self):
-        for text in ("745' 0\"", "12' 6 1/2\"", "1m+20cm"):
-            with self.subTest(text=text):
-                self.assertTrue(is_strippable_elevation_text(text))
+    def test_feet_after_an_inch_value_do_not_replace_it(self):
+        self.assertEqual(elevation_text_inches("6\" 10'"), 6.0)
 
-    def test_text_that_is_not_an_elevation_is_neither(self):
+    def test_text_that_is_not_an_elevation_is_refused(self):
         for text in ("", "later", "5pm", "5' wall", "@T 5'", "m"):
             with self.subTest(text=text):
                 self.assertFalse(is_elevation_text(text))
-                self.assertFalse(is_strippable_elevation_text(text))
 
 
 class ElevationTextPatternTests(unittest.TestCase):
@@ -70,6 +72,8 @@ class ElevationTextPatternTests(unittest.TestCase):
                 ("-  5'x", "-  5'"),
                 ("5 'x", "5 '"),
                 ("5\u2032x", "5\u2032"),
+                ("5'", "5'"),
+                ("5' ", "5' "),
             ),
         ),
         (
@@ -172,7 +176,7 @@ class ElevationTextPatternTests(unittest.TestCase):
         ),
         (
             "IMPERIAL_FEET_ONLY",
-            ("", "'", "'5", "'m", "--5'x", "5'", "5' ", "5' x", "5''", "x5'x"),
+            ("", "'", "'5", "'m", "--5'x", "5' x", "5''", "x5'x"),
         ),
         (
             "IMPERIAL_INCHES_ONLY",
@@ -264,7 +268,6 @@ class ElevationTextPatternTests(unittest.TestCase):
                     self.assertIsNotNone(found)
                     self.assertEqual(found.group(0), prefix)
                     self.assertTrue(is_elevation_text(text))
-                    self.assertTrue(is_strippable_elevation_text(text))
 
     def test_each_pattern_refuses_malformed_text(self):
 
@@ -275,7 +278,7 @@ class ElevationTextPatternTests(unittest.TestCase):
                 with self.subTest(pattern=name, text=text):
                     self.assertIsNone(pattern.match(text))
 
-    def test_text_that_no_pattern_matches_is_neither_elevation_nor_strippable(self):
+    def test_text_that_no_pattern_matches_is_not_an_elevation(self):
         for text in (
             "",
             " ",
@@ -309,7 +312,6 @@ class ElevationTextPatternTests(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertFalse(is_elevation_text(text))
-                self.assertFalse(is_strippable_elevation_text(text))
 
     def test_feet_alone_may_carry_a_minus_spaces_and_any_number_of_digits(self):
         for text in (
@@ -332,8 +334,7 @@ class ElevationTextPatternTests(unittest.TestCase):
             "5 \u2032",
         ):
             with self.subTest(text=text):
-                self.assertFalse(is_elevation_text(text))
-                self.assertTrue(is_strippable_elevation_text(text))
+                self.assertTrue(is_elevation_text(text))
 
     def test_feet_alone_still_needs_digits_a_single_minus_and_nothing_after(self):
         for text in (
@@ -351,7 +352,7 @@ class ElevationTextPatternTests(unittest.TestCase):
             "5 ft",
         ):
             with self.subTest(text=text):
-                self.assertFalse(is_strippable_elevation_text(text))
+                self.assertFalse(is_elevation_text(text))
 
 
 class ElevationTextSeparatorTests(unittest.TestCase):
@@ -427,7 +428,6 @@ class ElevationTextSeparatorTests(unittest.TestCase):
                 self.assertIsNotNone(found)
                 self.assertEqual(found.group(0), prefix)
                 self.assertIs(is_elevation_text(text), True)
-                self.assertIs(is_strippable_elevation_text(text), True)
 
     def test_a_foreign_character_in_a_separator_slot_is_refused_everywhere(self):
         for text in self.STRAY:
@@ -436,29 +436,26 @@ class ElevationTextSeparatorTests(unittest.TestCase):
                     self.assertIsNone(pattern.match(text))
             with self.subTest(text=text):
                 self.assertIs(is_elevation_text(text), False)
-                self.assertIs(is_strippable_elevation_text(text), False)
         self.assertEqual(len(ELEVATION_TEXT_PATTERNS), 6)
 
     def test_feet_alone_accepts_every_kind_of_whitespace(self):
         for text in ("0\t'  ", "5\t'", "5'\u00a0", "\n5'", "\u00a05'", "5\n\u2032\t"):
             with self.subTest(text=text):
-                self.assertIs(is_elevation_text(text), False)
-                self.assertIs(is_strippable_elevation_text(text), True)
+                self.assertIs(is_elevation_text(text), True)
 
     def test_the_checks_return_real_booleans(self):
-        for text, elevation, strippable in (
-            ("5m", True, True),
-            ("5' 6\"", True, True),
-            ("5'", False, True),
-            ("-5'", False, True),
-            ("5\u2032", False, True),
-            ("later", False, False),
-            ("", False, False),
-            ("5x", False, False),
+        for text, elevation in (
+            ("5m", True),
+            ("5' 6\"", True),
+            ("5'", True),
+            ("-5'", True),
+            ("5\u2032", True),
+            ("later", False),
+            ("", False),
+            ("5x", False),
         ):
             with self.subTest(text=text):
                 self.assertIs(is_elevation_text(text), elevation)
-                self.assertIs(is_strippable_elevation_text(text), strippable)
 
 
 class ElevationTextQuantifierTests(unittest.TestCase):
@@ -510,7 +507,6 @@ class ElevationTextQuantifierTests(unittest.TestCase):
                 self.assertIsNotNone(found)
                 self.assertEqual(found.group(0), prefix)
                 self.assertIs(is_elevation_text(text), True)
-                self.assertIs(is_strippable_elevation_text(text), True)
 
     def test_a_missing_digit_run_or_fraction_separator_is_refused(self):
 
@@ -538,7 +534,7 @@ class ElevationTextValueTests(unittest.TestCase):
             ("3200mm", None),
             ("126", None),
             ("10' 6", None),
-            ("5'", None),
+            ("5'", 60.0),
             ("10' 6\" 2m", None),
             ("", None),
             ("later", None),

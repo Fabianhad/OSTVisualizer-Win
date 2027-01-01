@@ -29,6 +29,7 @@ from ost_visualizer.application.dtos.create_condition_spec_dto import (
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_database_mutation_executor import (
     DatabaseCommitError,
+    ReplacedEntryError,
 )
 from ost_visualizer.application.services.ai_changeset_store import (
     AiChangesetProposals,
@@ -606,12 +607,17 @@ class ElementApplyTests(ApplierTestCase):
 
     def test_new_conditions_are_refused_while_their_layers_or_folders_are_unread(self):
         cases = (
-            (True, False, LAYERS_UNREAD),
-            (False, True, FOLDERS_UNREAD),
-            (True, True, f"{LAYERS_UNREAD}\n{FOLDERS_UNREAD}"),
+            (True, False, "apply_failed", LAYERS_UNREAD),
+            (False, True, "condition_folders_unreadable", FOLDERS_UNREAD),
+            (
+                True,
+                True,
+                "condition_folders_unreadable",
+                f"{LAYERS_UNREAD}\n{FOLDERS_UNREAD}",
+            ),
         )
         for sql in (False, True):
-            for layers, folders, message in cases:
+            for layers, folders, code, message in cases:
                 with self.subTest(sql=sql, layers=layers, folders=folders):
                     self.setUp()
                     self.write.sql = sql
@@ -620,7 +626,7 @@ class ElementApplyTests(ApplierTestCase):
                     _uid, outcome = self.approve_and_apply(_elements())
                     self.assertEqual(
                         (outcome.success, outcome.code, outcome.message),
-                        (False, "apply_failed", message),
+                        (False, code, message),
                     )
                     self.assertEqual(self.write.calls, [])
                     self.project.layers_unread = self.project.folders_unread = False
@@ -886,7 +892,7 @@ class UndoTests(ApplierTestCase):
         self.assertFalse(self.undo_service.can_redo())
         self.assertEqual(len(published), 1)
 
-    def test_a_step_on_a_removed_ai_takeoff_still_refuses_after_the_ai_redo(self):
+    def test_a_step_on_a_removed_ai_takeoff_is_told_once_and_leaves_the_redo_list(self):
         uid, _ = self.approve_and_apply(_elements())
 
         def redo(_complete):
@@ -906,9 +912,10 @@ class UndoTests(ApplierTestCase):
             "ost_visualizer.presentation.services.undo_redo_service.show_error"
         ) as dialog:
             self.assertFalse(self.undo_service.redo())
+            self.assertFalse(self.undo_service.can_redo())
+            self.assertFalse(self.undo_service.redo())
         dialog.assert_called_once()
         self.assertIn("no longer exists", dialog.call_args.args[2])
-        self.assertEqual(self.undo_service._redo_stack[-1].label, "Move AI slab")
         self.assertFalse(self.undo_service.can_undo())
         self.assertEqual(len(self.write.calls), writes)
 
@@ -1171,6 +1178,24 @@ class UncertainSaveTests(ApplierTestCase):
                     self.assertIs(self.undo_service.can_undo(), False)
                     self.assertIs(self.applier.discard_undo_entry(uid), False)
                     self.assertNotIn(uid, self.applier._undo_entries)
+
+    def test_an_undo_in_a_replaced_bid_says_that_nothing_was_saved(self):
+        uid, _outcome = self.approve_and_apply(_elements())
+        self.write.error = ReplacedEntryError("replaced")
+        result = self.undo(uid)
+        self.assertEqual(
+            (result.success, result.message, result.code),
+            (
+                False,
+                (
+                    "Your change was not saved, because the project or bid it belongs to was "
+                    "renamed, deleted or replaced elsewhere. Check the list before you "
+                    "continue."
+                ),
+                "uncertain_save",
+            ),
+        )
+        self.assertEqual(self.recovered, [(DB, False)])
 
 
 class ScaleTests(ApplierTestCase):

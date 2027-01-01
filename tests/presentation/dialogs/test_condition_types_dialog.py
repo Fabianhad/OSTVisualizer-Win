@@ -1,3 +1,4 @@
+import itertools
 import os
 import unittest
 from unittest.mock import Mock, patch
@@ -27,6 +28,7 @@ from ost_visualizer.presentation.texts import (
 )
 from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION,
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
 )
 from tests.helpers.raised import Raised
 from tests.helpers.workspace_state import make_workspace_state_model
@@ -1125,6 +1127,42 @@ class ConditionTypeListTests(unittest.TestCase):
         self.assertEqual(self._names(dialog), ["asphalt", "Brick", "Concrete", "Wood"])
         self.assertEqual(dialog.tree.currentItem().text(0), "Brick")
 
+    def _failing_saves(self):
+        def delete_first(dialog):
+            dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+            with patch(
+                f"{_MODULE}.confirm_multi_delete", return_value=[("asphalt", "type-2")]
+            ):
+                self._click(dialog.btn_delete)
+
+        return (
+            ("new", lambda dialog: self._type_new(dialog, "Brick")),
+            ("rename", lambda dialog: self._double_click_and_type(dialog, 0, "x")),
+            ("delete", delete_first),
+        )
+
+    def test_an_uncertain_save_closes_the_window_after_one_message(self):
+        uncertain = UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
+        for menu_mode, text, (name, act) in itertools.product(
+            (True, False), (uncertain, "write unavailable"), self._failing_saves()
+        ):
+            with self.subTest(menu_mode=menu_mode, text=text, act=name):
+                self.warning.reset_mock()
+                error = RuntimeError(text)
+                dialog = self._dialog(menu_mode=menu_mode)
+                dialog._save_fn = Mock(side_effect=error)
+                act(dialog)
+                self.warning.assert_called_once()
+                shown = self.warning.call_args.args
+                self.assertIs(shown[3], error)
+                self.assertEqual(shown[2] == uncertain, text == uncertain)
+                self.assertEqual(dialog.isVisible(), text != uncertain)
+                self.assertIs(
+                    dialog.closing_failure(), error if text == uncertain else None
+                )
+                self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Rejected)
+                dialog._save_fn.assert_called_once()
+
     def _double_click_and_type(self, dialog, row, name):
         viewport = dialog.tree.viewport()
         place = dialog.tree.visualItemRect(dialog.tree.topLevelItem(row)).center()
@@ -1255,6 +1293,104 @@ class ConditionTypeListTests(unittest.TestCase):
                     dialog.tree.headerItem().text(0),
                     CONDITION_TYPES_DIALOG_HEADER_CONDITION_TYPE,
                 )
+
+    def test_a_selected_row_hidden_by_the_filter_turns_the_buttons_off(self):
+        dialog = self._dialog()
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(2))
+        dialog.edit_find.setText("asph")
+        self.assertFalse(dialog.btn_select.isEnabled())
+        self.assertFalse(dialog.btn_delete.isEnabled())
+
+    def test_the_filter_stays_after_a_rename(self):
+        dialog = self._dialog()
+        dialog.edit_find.setText("wood")
+        self._double_click_and_type(dialog, 2, "Woodwork")
+        self.assertEqual(self._names(dialog), ["Woodwork"])
+
+    def test_the_dialog_opens_on_a_type_known_by_name_that_is_not_the_first(self):
+        dialog = self._dialog(current_name="wood")
+        self.assertEqual(dialog.tree.currentItem().text(0), "Wood")
+
+    def test_a_created_type_can_be_chosen_at_once(self):
+        dialog = self._dialog()
+        self._type_new(dialog, "Brick")
+        self.assertTrue(dialog.btn_select.isEnabled())
+        self._click(dialog.btn_select)
+        self.assertEqual(
+            (dialog.selected_uid(), dialog.selected_name()), ("type-9", "Brick")
+        )
+
+    def test_a_second_new_type_that_is_not_wanted_leaves_no_empty_row(self):
+        dialog = self._dialog()
+        for _ in range(2):
+            self._type_new(dialog, "", QtCore.Qt.Key.Key_Escape)
+            self.app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+            self.assertEqual(self._names(dialog), ["asphalt", "Concrete", "Wood"])
+
+    def test_several_types_can_be_deleted_together(self):
+        dialog = self._dialog()
+        dialog.tree.selectAll()
+        with patch(f"{_MODULE}.confirm_multi_delete", return_value=None) as asked:
+            self._click(dialog.btn_delete)
+        self.assertCountEqual(
+            asked.call_args.args[2],
+            [("asphalt", "type-2"), ("Concrete", "type-3"), ("Wood", "type-1")],
+        )
+
+    def test_a_double_click_renames_again_after_the_lock_returns(self):
+        dialog = self._dialog()
+        dialog.set_interactive(False)
+        dialog.set_interactive(True)
+        self._double_click_and_type(dialog, 2, "Timber")
+        self.assertEqual(self._names(dialog), ["asphalt", "Concrete", "Timber"])
+
+    def test_a_queued_delete_that_is_not_sent_leaves_the_dialog_usable(self):
+        for sent, told in ((OSError("driver detail"), 1), (False, 0)):
+            with self.subTest(sent=sent):
+                self.warning.reset_mock()
+                dialog = self._dialog(queued=True)
+                dialog._save_async_fn = Mock(side_effect=[sent])
+                dialog.tree.setCurrentItem(dialog.tree.topLevelItem(1))
+                with patch(
+                    f"{_MODULE}.confirm_multi_delete",
+                    return_value=[("Concrete", "type-3")],
+                ):
+                    dialog._on_delete()
+                self.assertEqual(self.warning.call_count, told)
+                self.assertTrue(dialog.btn_delete.isEnabled())
+
+    def test_an_answer_after_the_dialog_is_gone_is_ignored(self):
+        dialog = _master_data_support_MasterConditionTypesDialog(
+            _master_data_support_FakeIconProvider(),
+            condition_types=list(self.rows),
+            callbacks=ConditionTypesDialogCallbacks(
+                save_async_fn=self._save_async, reload_fn=lambda: list(self.rows)
+            ),
+        )
+        self._type_new(dialog, "Brick")
+        dialog.cleanup()
+        delete(dialog)
+        self.answers.pop()(True)
+
+    def test_without_a_license_the_list_stays_locked(self):
+        dialog = self._dialog(has_license=False, menu_mode=True)
+        dialog.set_interactive(True)
+        self.assertFalse(dialog.btn_new.isEnabled())
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+        self.assertFalse(dialog.btn_delete.isEnabled())
+
+    def test_size_and_order_are_kept_for_the_next_opening(self):
+        model = make_workspace_state_model()
+        dialog = self._dialog(workspace_state_model=model)
+        dialog.resize(480, 420)
+        size = dialog.size()
+        dialog.tree.sortByColumn(0, QtCore.Qt.SortOrder.DescendingOrder)
+        dialog.reject()
+        reopened = self._dialog(workspace_state_model=model)
+        self.assertEqual(reopened.size(), size)
+        self.assertEqual(self._names(reopened), ["Wood", "Concrete", "asphalt"])
+        self.assertIn("condition_types", model.state.dialog_sizes)
+        self.assertIn("condition_types", model.state.header_layouts)
 
 
 class ConditionTypesDialogLayoutTests(unittest.TestCase):

@@ -18,6 +18,7 @@ from ...application.dtos.collaboration_dtos import (
 )
 from ...application.dtos.create_condition_spec_dto import CreateConditionSpec
 from ...domain.entities.ai_changeset import (
+    ERROR_CONDITION_FOLDERS_UNREADABLE,
     ERROR_INVALID_STATE,
     ERROR_SQL_APPLY_UNAVAILABLE,
     ERROR_STALE_CHANGESET,
@@ -47,7 +48,6 @@ from ...domain.services.uom_service import (
 )
 from ...shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED,
-    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
 )
 from ..texts import (
     AI_CHANGESET_APPLIER_LABEL_AI_PAGE_SCALE,
@@ -71,7 +71,7 @@ from ..texts import (
     LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
 )
 from ..utils.keyword_options import reject_unknown_options
-from ..utils.uncertain_save import save_or_reload
+from ..utils.uncertain_save import save_or_reload, unfinished_save_message
 from .ai_changeset_approval import ApplyOutcome
 from .undo_redo_service import UndoRedoService
 
@@ -123,7 +123,7 @@ def _ignore_undo_refusal(
 
 def _tell_uncertain_save(_database_id: str, show: Callable[[str], None] | None) -> None:
     if show is not None:
-        show(UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE)
+        show(unfinished_save_message())
 
 
 class AiChangesetApplierHooks(TypedDict, total=False):
@@ -256,7 +256,7 @@ class AiChangesetApplier:
                 ApplyOutcome(
                     False,
                     None,
-                    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+                    unfinished_save_message(),
                     ERROR_UNCERTAIN_SAVE,
                 )
             )
@@ -285,7 +285,12 @@ class AiChangesetApplier:
         conditions = changeset.resolved_conditions()
         unread = self._unread_for_new_conditions() if conditions else ""
         if unread:
-            done(ApplyOutcome(False, None, unread, ERROR_APPLY_FAILED))
+            code = (
+                ERROR_CONDITION_FOLDERS_UNREADABLE
+                if self._project.are_condition_folders_unread()
+                else ERROR_APPLY_FAILED
+            )
+            done(ApplyOutcome(False, None, unread, code))
             return
         key = (changeset.database_id, str(changeset.bid_uid))
         folder_uid = self._session_folders.get(key)

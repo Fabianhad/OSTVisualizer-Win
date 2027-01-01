@@ -4,6 +4,7 @@ from PySide6 import QtWidgets
 from shiboken6 import isValid
 
 from ...application.dtos.collaboration_dtos import MutationOutcomeStatus
+from ...application.dtos.import_result import ImportStatus
 from ...application.interfaces.i_database_mutation_executor import (
     DatabaseCommitError,
 )
@@ -201,7 +202,9 @@ class ImportHandler:
                         format_name=format_name
                     ),
                     exc,
-                    context=f"Error queueing {format_name} import",
+                    context=f"Error queueing {format_name} import of {filename}: "
+                    f"{type(exc).__name__}",
+                    context_only=True,
                 )
             return
         finished = []
@@ -246,16 +249,23 @@ class ImportHandler:
                         format_name=format_name
                     )
                 )
-                if worker_error is None:
-                    show_error(self.window, IMPORT_HANDLER_TITLE_IMPORT_ERROR, message)
-                else:
-                    show_error(
-                        self.window,
-                        IMPORT_HANDLER_TITLE_IMPORT_ERROR,
-                        message,
-                        worker_error,
-                        context=f"{format_name} import worker raised: {worker_error}",
-                    )
+                cause = (
+                    type(worker_error).__name__
+                    if worker_error is not None
+                    else (
+                        worker_result.status
+                        if worker_result is not None
+                        else ImportStatus.UNEXPECTED
+                    ).value
+                )
+                show_error(
+                    self.window,
+                    IMPORT_HANDLER_TITLE_IMPORT_ERROR,
+                    message,
+                    worker_error,
+                    context=f"Failed {format_name} import of {filename}: {cause}",
+                    context_only=True,
+                )
         except Exception as exc:
             if any(finished):
                 show_warning(
@@ -265,7 +275,9 @@ class ImportHandler:
                         filename=filename
                     ),
                     exc,
-                    context=f"Error refreshing after {format_name} import",
+                    context=f"Error refreshing after {format_name} import of {filename}: "
+                    f"{type(exc).__name__}",
+                    context_only=True,
                 )
                 return
             show_error(
@@ -275,7 +287,9 @@ class ImportHandler:
                     format_name=format_name
                 ),
                 exc,
-                context=f"Error importing {format_name} file",
+                context=f"Error importing {format_name} file {filename}: "
+                f"{type(exc).__name__}",
+                context_only=True,
             )
 
     def _run_import_worker(self, filename: str, import_file, finished: list) -> tuple:
@@ -332,6 +346,9 @@ class ImportHandler:
             or IMPORT_HANDLER_MESSAGE_THE_FILE_IS_DAMAGED_OR_USES.format(
                 format_name=format_name
             ),
+            context=f"Failed {format_name} import of {filename}: "
+            f"{result.outcome_status.value}",
+            context_only=True,
         )
 
     def _resolve_target_project_uid(self) -> str | None:

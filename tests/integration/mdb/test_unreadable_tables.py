@@ -18,6 +18,16 @@ from ost_visualizer.application.interfaces.i_database_mutation_executor import (
 from ost_visualizer.application.services.project_operations_service import (
     bid_open_failure_message,
 )
+from ost_visualizer.application.use_cases.project.move_bids_use_case import (
+    MoveBidsUseCase,
+)
+from ost_visualizer.application.use_cases.project.save_cover_sheet_use_case import (
+    SaveCoverSheetUseCase,
+)
+from ost_visualizer.application.use_cases.project.update_bid_job_status_use_case import (
+    UpdateBidJobStatusUseCase,
+)
+from ost_visualizer.application.utils.user_text import shared_user_sentence
 from ost_visualizer.domain.services import uom_service
 from ost_visualizer.infrastructure.database.connection_wrapper import CursorLease
 from ost_visualizer.infrastructure.database.reader_router import DatabaseProjectReader
@@ -36,6 +46,7 @@ from ost_visualizer.infrastructure.persistence.repositories.file_project_reposit
     FileProjectRepository,
     MdbFileParser,
 )
+from tests.application.services.test_project_write_service import _Harness
 from tests.helpers import skips
 
 _MASTER_TABLES = ("PayClasses", "AccessLevels", "Employees", "CdnTypes", "JobStatuses")
@@ -130,6 +141,21 @@ class _RefusingCursor:
         raise _refused()
 
 
+class _RefusingRows:
+    """The statement runs, its rows are refused while they are read."""
+
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def __getattr__(self, name):
+        return getattr(self._cursor, name)
+
+    def fetchone(self):
+        raise _refused()
+
+    fetchall = fetchone
+
+
 @contextmanager
 def _unreadable(mode, table):
     """Access refuses the rows, the columns, or the list of tables."""
@@ -137,10 +163,14 @@ def _unreadable(mode, table):
     originals = CursorLease.execute, CursorLease.columns, CursorLease.tables
 
     def execute(cursor, sql, *args):
-        if mode == "rows" and re.match(
+        if mode in ("rows", "fetch") and re.match(
             rf"\s*SELECT\b.*?\bFROM\s+\(*\[?{table}\b", sql, re.DOTALL
         ):
             hits.append(sql)
+            if mode == "fetch":
+                originals[0](cursor, sql, *args)
+                cursor._cursor = _RefusingRows(cursor._cursor)
+                return cursor
             with patch.object(cursor, "_cursor", _RefusingCursor()):
                 return originals[0](cursor, sql, *args)
         return originals[0](cursor, sql, *args)
@@ -251,6 +281,7 @@ class UnreadableTablesStopAWriteTests(unittest.TestCase):
                     ("BidTypicalGroupTotals", "typical group totals"),
                     ("BidNotes", "notes"),
                     ("BidTimeCardStates", "time cards"),
+                    ("BidAreaTranslations", "other records (BidAreaTranslations)"),
                 )
                 for mode in ("columns", "rows")
             ]
@@ -287,6 +318,118 @@ class UnreadableTablesStopAWriteTests(unittest.TestCase):
                 "BidLayers": self.default_layers,
             },
         )
+
+    def test_a_rename_a_job_status_and_a_move_name_what_could_not_be_read(self):
+        for operation, table, kind in (
+            (
+                lambda: self.writer.rename_project(self.database, "1", "New"),
+                "BidProjects",
+                "projects",
+            ),
+            (
+                lambda: self.writer.update_bid_job_status(
+                    self.database, self.bid, str(self.uids["JobStatuses"])
+                ),
+                "Bids",
+                "bid details",
+            ),
+            (
+                lambda: self.writer.move_bids_to_project(
+                    self.database, [self.bid], "1"
+                ),
+                "BidProjects",
+                "projects",
+            ),
+        ):
+            self.assert_stops(operation, [("rows", table, kind)])
+            self.assertTrue(self.execute(operation))
+
+    def test_a_refused_move_names_the_missing_row_and_moves_nothing(self):
+        service = _Harness(sql=False).service
+        service._mutation_executor = self.writer
+        service._move_bids = MoveBidsUseCase(self.writer)
+        before = self.stored()
+        for bids, project, start in (
+            ([self.bid], "999", "BidProjects has no row for UID 999"),
+            ([self.bid, "998"], "1", "Bids has no row for UID 998"),
+        ):
+            with self.subTest(project=project, bids=bids):
+                with self.assertLogs(level="ERROR"):
+                    result = service.move_bids(self.database, bids, project)
+                self.assertFalse(result.write_success)
+                self.assertTrue(
+                    result.failure_reason.startswith(start), result.failure_reason
+                )
+                self.assertEqual(
+                    shared_user_sentence(result.failure_reason), result.failure_reason
+                )
+                self.assertEqual(self.stored(), before)
+
+    def test_a_refused_job_status_names_the_missing_row_and_changes_nothing(self):
+        service = _Harness(sql=False).service
+        service._mutation_executor = self.writer
+        service._update_bid_job_status = UpdateBidJobStatusUseCase(self.writer)
+        before = self.stored()
+        status = str(self.uids["JobStatuses"])
+        with self.assertLogs(level="ERROR"):
+            result = service.save_bid_job_status_result(self.database, "999", status)
+            with self.assertRaises(RuntimeError) as refused:
+                service.save_bid_job_status_result(self.database, self.bid, "999")
+        self.assertFalse(result.write_success)
+        for reason, start in (
+            (result.failure_reason, "Bids has no row for UID 999"),
+            (str(refused.exception), "JobStatuses has no row for UID 999"),
+        ):
+            self.assertTrue(reason.startswith(start), reason)
+            self.assertEqual(shared_user_sentence(reason), reason)
+        self.assertEqual(self.stored(), before)
+
+    def test_a_refused_cover_sheet_names_the_missing_row_and_changes_nothing(self):
+        service = _Harness(sql=False).service
+        service._mutation_executor = self.writer
+        service._save_cover_sheet = SaveCoverSheetUseCase(self.writer)
+        before = self.stored()
+        for bid, updates, start in (
+            ("999", {"notes": "x"}, "Bids has no row for UID 999"),
+            (
+                self.bid,
+                {"deleted_page_uids": ["998"]},
+                "BidPages has no row for UID 998",
+            ),
+        ):
+            with self.subTest(bid=bid), self.assertLogs(level="ERROR"):
+                result = service.save_cover_sheet_result(self.database, bid, updates)
+                self.assertFalse(result.write_success)
+                reason = result.failure_reason or ""
+                self.assertTrue(reason.startswith(start), reason)
+                self.assertEqual(shared_user_sentence(reason), reason)
+                self.assertEqual(self.stored(), before)
+
+    def test_a_cover_sheet_names_a_missing_page_folder_and_changes_nothing(self):
+        service = _Harness(sql=False).service
+        service._mutation_executor = self.writer
+        service._save_cover_sheet = SaveCoverSheetUseCase(self.writer)
+        before = self.stored()
+        page, folder = (str(self.uids[t]) for t in ("BidPages", "BidPageFolders"))
+        for updates in (
+            {"folders": [{"uid": "997", "name": "Renamed"}]},
+            {"deleted_folder_uids": ["997"]},
+            {"new_folders": [{"local_uid": "n", "name": "New", "parent_uid": "997"}]},
+            {"folders": [{"uid": folder, "parent_uid": "997"}]},
+            {"pages": [{"uid": page, "folder_uid": "997"}]},
+        ):
+            with self.subTest(updates=updates), self.assertLogs(level="ERROR"):
+                result = service.save_cover_sheet_result(
+                    self.database, self.bid, {"notes": "x", **updates}
+                )
+                self.assertFalse(result.write_success)
+                reason = result.failure_reason or ""
+                self.assertEqual(
+                    reason,
+                    f"BidPageFolders.UID=997 does not belong to Bids.UID={self.bid}.",
+                )
+                self.assertEqual(shared_user_sentence(reason), reason)
+                self.assertEqual(self.stored(), before)
 
     def test_an_entry_in_use_stays_when_its_users_cannot_be_read(self):
         def delete(save, table):
@@ -401,7 +544,7 @@ class UnreadableTablesStopAWriteTests(unittest.TestCase):
         )
 
     def test_a_file_whose_projects_cannot_be_read_names_them(self):
-        for mode in ("columns", "rows"):
+        for mode in ("columns", "rows", "fetch"):
             with self.subTest(mode=mode):
                 repository = FileProjectRepository(MdbFileParser(parser=self.reader))
                 with _unreadable(mode, "BidProjects") as hits:
@@ -413,6 +556,25 @@ class UnreadableTablesStopAWriteTests(unittest.TestCase):
                 )
                 self.assertTrue(repository.load_file(self.database).success)
 
+    def test_a_refused_read_never_names_the_table_read_before_it(self):
+        with self.manager.connection(self.database) as connection:
+            cursor = connection.cursor()
+            cursor.columns(table="Bids").fetchall()
+            with (
+                _unreadable("rows", "BidNotes"),
+                self.assertRaises(pyodbc.Error) as refused,
+            ):
+                cursor.execute(_SELECT_SQL.format(table=bracketed("BidNotes")))
+            self.assertEqual(connection.failed_read, (refused.exception, "BidNotes"))
+            for read in (cursor.fetchone, cursor.fetchall):
+                with _unreadable("fetch", "BidAreas"):
+                    cursor.execute(_SELECT_SQL.format(table=bracketed("BidAreas")))
+                with self.assertRaises(pyodbc.Error) as refused:
+                    read()
+                self.assertEqual(
+                    connection.failed_read, (refused.exception, "BidAreas")
+                )
+
     def test_only_what_a_bid_needs_keeps_it_from_opening(self):
         repository = FileProjectRepository(MdbFileParser(parser=self.reader))
         self.assertTrue(repository.load_file(self.database).success)
@@ -420,7 +582,7 @@ class UnreadableTablesStopAWriteTests(unittest.TestCase):
             ("BidTakeoffs", "takeoffs"),
             ("BidPageSettings", "page settings"),
         ):
-            for mode in ("columns", "rows"):
+            for mode in ("columns", "rows", "fetch"):
                 with (
                     self.subTest(table=table, mode=mode),
                     _unreadable(mode, table) as hits,
@@ -481,7 +643,7 @@ class UnreadableTablesStopAWriteTests(unittest.TestCase):
             before,
         )
 
-    def test_condition_folders_in_a_ring_keep_their_conditions_reachable(self):
+    def _fold_into_a_ring(self):
         self.manager.close()
         folder = self.uids["BidConditionFolders"]
         connection = access._connect_mdb(self.path)
@@ -500,6 +662,10 @@ class UnreadableTablesStopAWriteTests(unittest.TestCase):
         connection.execute("UPDATE BidConditions SET BidConditionFolderUID=?", folder)
         connection.commit()
         connection.close()
+        return folder
+
+    def test_condition_folders_in_a_ring_keep_their_conditions_reachable(self):
+        folder = self._fold_into_a_ring()
         before = self.stored()
         repository = FileProjectRepository(MdbFileParser(parser=self.reader))
         self.assertTrue(repository.load_file(self.database).success)
@@ -514,6 +680,27 @@ class UnreadableTablesStopAWriteTests(unittest.TestCase):
             [str(folder)],
         )
         self.assertEqual(self.stored(), before)
+
+    def test_a_copied_bid_stores_condition_folders_in_a_ring_at_the_top_level(self):
+        self._fold_into_a_ring()
+        before = self.stored()
+        copy = self.execute(lambda: self.writer.duplicate_bid(self.database, self.bid))
+        after = self.stored()
+        for table in ("BidConditionFolders", "BidConditions"):
+            self.assertLess(set(before[table]), set(after[table]))
+        connection = access._connect_mdb(self.path)
+        parents = connection.execute(
+            "SELECT ParentUID FROM BidConditionFolders WHERE BidUID=?", int(copy)
+        ).fetchall()
+        connection.close()
+        self.assertEqual([tuple(row) for row in parents], [(None,), (None,)])
+        repository = FileProjectRepository(MdbFileParser(parser=self.reader))
+        self.assertTrue(repository.load_file(self.database).success)
+        bid = repository.load_bid(copy, self.database)
+        (condition,) = bid.bid_conditions.values()
+        self.assertNotEqual(
+            bid.bid_condition_folders[condition.folder_uid].name, "Other"
+        )
 
 
 if __name__ == "__main__":

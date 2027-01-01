@@ -492,6 +492,7 @@ class AccessTreeWriteErrorTests(unittest.TestCase):
                 project = str(service.create_project_result(database, "Stored").value)
                 deferred = SimpleNamespace(
                     flush_for_file=lambda _path: True,
+                    replaced_refusals=lambda: 0,
                     cancel_bid_selected_pages=lambda _path, _uids: None,
                     cancel_bid_selected_pages_for_file=lambda _path: None,
                 )

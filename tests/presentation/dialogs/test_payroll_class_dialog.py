@@ -2,7 +2,8 @@ import os
 import unittest
 from unittest.mock import Mock
 
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtTest import QTest
 from shiboken6 import delete
 
 from ost_visualizer.application.events.app_events import AppEvents
@@ -27,6 +28,9 @@ from ost_visualizer.presentation.texts import (
     PAYROLL_CLASS_DIALOG_HEADER_PAYROLL_CLASS,
     PAYROLL_CLASS_DIALOG_TITLE_PAYROLL_CLASS_LIST,
     UTILS_DIALOG_MESSAGE_THESE_RECORDS_CHANGED_WHILE_SAVING_REVIEW,
+)
+from ost_visualizer.shared.texts import (
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
 )
 from tests.presentation.dialogs.dialog_layout_support import (
     assert_every_control_has_its_own_place,
@@ -316,6 +320,34 @@ class PayrollClassSaveTests(_PayrollClassTests):
         self.assertEqual(dialog.get_result().selected_uid, "7")
         self.assertEqual(self._result(dialog), [("1", "Hourly"), ("7", "Weekly")])
 
+    def test_an_uncertain_save_closes_the_window_as_cancelled(self):
+        for menu_mode in (True, False):
+            with (
+                self.subTest(menu_mode=menu_mode),
+                patch(
+                    "ost_visualizer.presentation.utils.dialog.show_warning"
+                ) as warning,
+            ):
+                error = RuntimeError(
+                    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
+                )
+                dialog = self._dialog(
+                    [PayClass("1", "Hourly")],
+                    sources={"save_fn": Mock(side_effect=error)},
+                    initial_name="Weekly",
+                    menu_mode=menu_mode,
+                )
+                dialog.show()
+                dialog.btn_select.click()
+                warning.assert_called_once_with(
+                    dialog,
+                    PAYROLL_CLASS_DIALOG_TITLE_PAYROLL_CLASS_LIST,
+                    str(error),
+                    error,
+                )
+                self.assertFalse(dialog.isVisible())
+                self.assertTrue(dialog.was_cancelled)
+
     def test_a_class_in_use_is_not_deleted(self):
         deletes = []
         dialog = self._dialog(
@@ -401,6 +433,47 @@ class PayrollClassSaveTests(_PayrollClassTests):
         self.assertEqual(self._shown(dialog), [("2", "Fixed")])
 
 
+class PayrollClassTypingTests(_PayrollClassTests):
+    def test_a_name_is_typed_in_the_list_for_a_new_and_a_stored_class(self):
+        dialog = self._dialog([PayClass("1", "Hourly")])
+        dialog.show()
+
+        def type_name(name):
+            editor = dialog.tree.viewport().findChild(QtWidgets.QLineEdit)
+            self.assertIsNotNone(editor)
+            editor.setText(name)
+            QTest.keyClick(editor, QtCore.Qt.Key.Key_Return)
+            self.app.processEvents()
+            self.app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+        dialog.btn_new.click()
+        type_name("Weekly")
+        dialog.tree.itemDoubleClicked.emit(dialog.tree.topLevelItem(0), 0)
+        type_name("Daily")
+        self.assertEqual(self._result(dialog), [("1", "Daily"), ("new_0", "Weekly")])
+
+    def test_choosing_a_stored_class_closes_the_window(self):
+        dialog = self._dialog(
+            [PayClass("1", "Hourly")],
+            selected_uid="1",
+            sources={"save_fn": lambda _changes: {}},
+        )
+        dialog.show()
+        dialog.btn_select.click()
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+
+    def test_a_second_change_elsewhere_keeps_every_class_once(self):
+        dialog = self._dialog([PayClass("1", "Hourly")])
+        dialog.btn_new.click()
+        dialog.tree.currentItem().setText(0, "Weekly")
+        self._publish(PayClass("1", "Hourly"), PayClass("2", "Salary"))
+        self._publish(PayClass("1", "Hourly"), PayClass("2", "Fixed"))
+        rows = [("1", "Hourly"), ("2", "Fixed"), ("new_0", "Weekly")]
+        self.assertEqual(sorted(self._shown(dialog)), rows)
+        self.assertEqual(self._result(dialog), rows)
+
+
 class PayrollClassDialogLayoutTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -412,3 +485,28 @@ class PayrollClassDialogLayoutTests(unittest.TestCase):
         assert_every_control_has_its_own_place(
             self, dialog, "Payroll Class List", ["Find:"]
         )
+
+    def test_size_and_order_are_kept_for_the_next_opening(self):
+        model = make_workspace_state_model()
+
+        def opened():
+            dialog = PayrollClassListDialog(
+                Mock(),
+                model,
+                pay_classes=[PayClass("1", "Hourly"), PayClass("2", "Salary")],
+            )
+            self.addCleanup(delete, dialog)
+            self.addCleanup(dialog.cleanup)
+            dialog.show()
+            return dialog
+
+        dialog = opened()
+        dialog.resize(480, 420)
+        size = dialog.size()
+        dialog.tree.sortByColumn(0, QtCore.Qt.SortOrder.DescendingOrder)
+        dialog.reject()
+        reopened = opened()
+        self.assertEqual(reopened.size(), size)
+        self.assertEqual(reopened.tree.topLevelItem(0).text(0), "Salary")
+        self.assertIn("payroll_classes", model.state.dialog_sizes)
+        self.assertIn("payroll_classes", model.state.header_layouts)

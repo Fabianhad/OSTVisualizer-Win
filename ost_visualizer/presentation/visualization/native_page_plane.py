@@ -99,6 +99,7 @@ class NativePageImagePlaneProvider:
         page = self._project_data.get_page(rendered_page_uid)
         if not page:
             return None
+        page = self._page_with_size(page)
         show_original, show_overlay = mode_to_flags(page.image_show_mode)
         source_path = (
             page.image_path
@@ -189,6 +190,12 @@ class NativePageImagePlaneProvider:
             flip_v=transform.flip_v,
             tile_source=tile_source,
         )
+
+    def _page_with_size(self, page: Page) -> Page:
+        if not page.takes_size_from_drawing:
+            return page
+        width, height = self._page_cache.get_page_size(page.image_path, page.page_index)
+        return replace(page, width_pts=width, height_pts=height)
 
     def _drawing_size_pts(self, page: Page) -> tuple[float, float]:
         width, height = self._page_cache.get_page_size(page.image_path, page.page_index)

@@ -260,6 +260,19 @@ class ReloadDatabaseUseCaseTests(unittest.TestCase):
         self.assertEqual(model.current_bid_ref, BidRef("active.mdb", "bid-1"))
         self.assertEqual(load_bid.calls, [])
 
+    def test_a_failed_reload_is_logged_with_the_path_and_without_the_error_text(self):
+        file_manager = FakeFileManager(
+            FileLoadResult(success=False, error_message="Table Bids, Smith House")
+        )
+        use_case = ReloadDatabaseUseCase(
+            FakeModel(), file_manager, FakeLoadBid(), logging.getLogger("test.reload")
+        )
+        with self.assertLogs("test.reload", "ERROR") as logs:
+            self.assertFalse(use_case.execute("active.mdb"))
+        self.assertEqual(
+            logs.output, ["ERROR:test.reload:Database reload failed for active.mdb"]
+        )
+
     def test_failed_bid_reload_is_reported_without_reselecting_pages(self):
         model = FakeModel(selected_pages=["page-1"], known_pages=["page-1"])
         file_manager = FakeFileManager(

@@ -2,7 +2,10 @@ import sqlite3
 import time
 import unittest
 
-from ost_visualizer.application.dtos.collaboration_dtos import PlanTakeoffOwnership
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    DamagedRow,
+    PlanTakeoffOwnership,
+)
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     CyclicBidOwnedReferenceError,
     DanglingBidOwnedReferenceError,
@@ -478,6 +481,54 @@ class BidOwnedIdentityContractTests(unittest.TestCase):
             require_acyclic_bid_owned_parent_graph(
                 {2: 3, 3: 2}, "BidPageFolders", parent_column="ParentFolderUID"
             )
+
+    def test_every_damaged_row_error_names_its_table_and_uid(self):
+        def read_uids(*uids):
+            require_valid_unique_bid_owned_uids(uids, "BidPages")
+
+        def read_cycle():
+            require_acyclic_bid_owned_parent_graph({2: 3, 3: 2}, "BidPageFolders")
+
+        def read_dangling_reference():
+            require_existing_bid_owned_references(
+                [("003", "9")],
+                [5],
+                child_table="BidTakeoffs",
+                child_column="BidPageUID",
+                parent_table="BidPages",
+            )
+
+        for error, read, row in (
+            (
+                MalformedBidOwnedUidError,
+                lambda: read_uids(1, None),
+                DamagedRow("BidPages", ""),
+            ),
+            (
+                MalformedBidOwnedUidError,
+                lambda: read_uids(1, "x"),
+                DamagedRow("BidPages", "x"),
+            ),
+            (
+                DuplicateBidOwnedUidError,
+                lambda: read_uids(7, "007"),
+                DamagedRow("BidPages", "7"),
+            ),
+            (
+                CyclicBidOwnedReferenceError,
+                read_cycle,
+                DamagedRow("BidPageFolders", "2"),
+            ),
+            (
+                DanglingBidOwnedReferenceError,
+                read_dangling_reference,
+                DamagedRow("BidTakeoffs", "3"),
+            ),
+        ):
+            with self.subTest(row=row):
+                with self.assertRaises(error) as raised:
+                    read()
+                self.assertEqual(raised.exception.row, row)
 
     def test_plan_ownership_snapshot_rejects_duplicate_physical_takeoff_rows(self):
         connection = sqlite3.connect(":memory:")

@@ -3338,7 +3338,7 @@ class BidLockPermissionTests(unittest.TestCase):
         self.assertEqual(uid, "layer-new")
         self.assertEqual(len(warnings), 1)
         self.assertEqual(warnings[0][:2], (None, "Refresh Error"))
-        self.assertIn("The layer was created and is shown", warnings[0][2])
+        self.assertIn("The layer was created and added to the list", warnings[0][2])
 
     def test_condition_dialog_condition_type_save_warns_when_refresh_fails(self):
         warnings = []
@@ -3381,7 +3381,9 @@ class BidLockPermissionTests(unittest.TestCase):
         self.assertEqual(result, {"new_condition_type": "type-new"})
         self.assertEqual(len(warnings), 1)
         self.assertEqual(warnings[0][:2], (None, "Refresh Error"))
-        self.assertIn("The condition type was created and is shown", warnings[0][2])
+        self.assertIn(
+            "The condition type was created and added to the list", warnings[0][2]
+        )
         self.assertIn("could not be refreshed", warnings[0][2])
 
 
@@ -4952,6 +4954,7 @@ class ConditionActionHandlerSecondPassLayerAndTypeCallbackTests(unittest.TestCas
             set(callbacks),
             {
                 "layer_reload_fn",
+                "layer_list_closed_fn",
                 "layer_used_uids_fn",
                 "layer_insert_fn",
                 "layer_delete_many_fn",
@@ -4975,7 +4978,11 @@ class ConditionActionHandlerSecondPassLayerAndTypeCallbackTests(unittest.TestCas
             harness.calls,
             [
                 ("delete_layers", ("database", ["40", "41"]), {}),
-                ("update_layer_name_result", ("database", "40", "Streets"), {}),
+                (
+                    "update_layer_name_result",
+                    ("database", "40", "Streets", "Default"),
+                    {},
+                ),
                 ("swap_layer_sequence_result", ("database", "40", "41"), {}),
             ],
         )
@@ -5033,7 +5040,12 @@ class ConditionActionHandlerSecondPassLayerAndTypeCallbackTests(unittest.TestCas
         callbacks = self._callbacks(harness)
         self.assertEqual(
             set(callbacks)
-            - {"layer_reload_fn", "layer_used_uids_fn", "stored_layer_name_fn"}
+            - {
+                "layer_reload_fn",
+                "layer_list_closed_fn",
+                "layer_used_uids_fn",
+                "stored_layer_name_fn",
+            }
             - {
                 "layer_insert_fn",
                 "layer_delete_many_fn",
@@ -5075,7 +5087,7 @@ class ConditionActionHandlerSecondPassLayerAndTypeCallbackTests(unittest.TestCas
                     harness.warning.assert_called_once_with(
                         "window",
                         "Refresh Error",
-                        "The layer was created and is shown in the list, but the rest "
+                        "The layer was created and added to the list, but the rest "
                         "of the list could not be refreshed.",
                     )
         self.assertEqual(
@@ -5261,7 +5273,7 @@ class ConditionActionHandlerSecondPassLayerAndTypeCallbackTests(unittest.TestCas
         harness.warning.assert_called_once_with(
             "window",
             "Refresh Error",
-            "The condition type was created and is shown in the list, but the rest of "
+            "The condition type was created and added to the list, but the rest of "
             "the list could not be refreshed.",
         )
 
@@ -5922,7 +5934,7 @@ class ConditionActionHandlerNewConditionFormTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
-    def _create(self, drive, *, metric=False, layers=None):
+    def _create(self, drive, *, metric=False, layers=None, conditions=None):
         edit_condition_dialog = importlib.import_module(
             "ost_visualizer.presentation.dialogs.edit_condition_dialog"
         )
@@ -5936,6 +5948,8 @@ class ConditionActionHandlerNewConditionFormTests(unittest.TestCase):
             "n1", True, True
         )
         harness.conditions["n1"] = Condition(uid="n1", name="New")
+        if conditions is not None:
+            harness.conditions = conditions
         observed = {}
 
         def build(**kwargs):
@@ -5990,6 +6004,16 @@ class ConditionActionHandlerNewConditionFormTests(unittest.TestCase):
         )
         self.assertEqual(len(observed["specs"]), 1)
 
+    def test_the_first_condition_of_a_bid_gets_number_one(self):
+        def drive(dialog, observed):
+            observed["shown"] = dialog._ref_no_edit.text()
+
+        unnumbered = {"c1": Condition(uid="c1", name="Old", ref_no=None)}
+        for label, conditions in (("empty", {}), ("unnumbered", unnumbered)):
+            with self.subTest(label):
+                observed = self._create(drive, conditions=conditions)
+                self.assertEqual(observed["shown"], "1")
+
     def test_cancel_of_an_untouched_form_closes_without_asking(self):
         def drive(dialog, observed):
             dialog._on_cancel()
@@ -6020,6 +6044,18 @@ class ConditionActionHandlerNewConditionFormTests(unittest.TestCase):
             (spec.thickness, spec.spacing, spec.uom1),
             (mm_to_inches(100.0), mm_to_inches(100.0), 13),
         )
+
+    def test_a_new_condition_starts_with_the_width_of_its_unit_system(self):
+        def drive(dialog, observed):
+            dialog._name_edit.setText("Wall")
+            observed["ok"] = dialog._apply_changes()
+
+        for metric, width in ((True, mm_to_inches(300.0)), (False, 12.0)):
+            with self.subTest(metric=metric):
+                observed = self._create(drive, metric=metric)
+                self.assertTrue(observed["ok"], observed["warning"].call_args_list)
+                (spec,) = observed["specs"]
+                self.assertEqual(spec.width, width)
 
     def test_a_metric_area_keeps_the_metric_spacing_it_started_with(self):
 
@@ -6256,9 +6292,13 @@ class ConditionActionHandlerSecondPassDuplicatePasteTests(unittest.TestCase):
     ):
         harness = _SecondPassConditions(sql=False)
         harness.flush_ok = False
-        logger = self._duplicate(harness)
+        # The refused save told its own reason; a second box would repeat it.
+        with patch(f"{_COND_MODULE}.show_error") as error:
+            logger = self._duplicate(harness)
         self.assertEqual(harness.calls, [])
         logger.warning.assert_called_once()
+        error.assert_not_called()
+        harness.warning.assert_not_called()
 
     def test_sql_duplicate_queues_with_its_key_and_title_and_ignores_empty_commits(
         self,
@@ -7208,6 +7248,50 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
             self._run(harness, lambda h: h.on_folder_renamed("f1", "Plans"))
         error.assert_called_once()
         self.assertEqual(harness.event_names().count("refresh_conditions_ui"), 1)
+
+    def test_a_folder_name_whose_bid_was_deleted_is_told_once_as_not_saved(self):
+        for reason, told, boxes in (
+            (
+                "condition_folder_missing",
+                ["The name you were typing was not saved."],
+                0,
+            ),
+            (None, [], 1),
+        ):
+            with self.subTest(reason=reason):
+                harness = _SecondPassConditions(sql=False)
+                harness.script["rename_condition_folder_result"] = WriteReloadResult(
+                    False, False, False, reason
+                )
+                notices = []
+                harness.coordinator.event_bus.subscribe(
+                    AppEvents.STATUS_NOTICE,
+                    lambda *, notices=notices, **notice: notices.append(
+                        (
+                            notice["message"],
+                            notice["unsaved_change"],
+                            notice["repeated"],
+                        )
+                    ),
+                )
+                with patch(f"{_COND_MODULE}.show_error") as error:
+                    self._run(harness, lambda h: h.on_folder_renamed("f1", "Plans"))
+                self.assertEqual(notices, [(message, True, True) for message in told])
+                self.assertEqual(error.call_count, boxes)
+                harness.warning.assert_not_called()
+                self.assertEqual(
+                    harness.event_names().count("refresh_conditions_ui"), 1
+                )
+
+    def test_a_folder_name_refused_by_a_shared_database_adds_no_second_message(self):
+        harness = _SecondPassConditions(sql=True)
+        harness.coordinator.event_bus = Mock()
+        self._run(harness, lambda h: h.on_folder_renamed("f1", "Plans"))
+        with patch(f"{_COND_MODULE}.show_error") as error:
+            harness.callbacks[0](harness.result(MutationOutcomeStatus.CONFLICT))
+        self.assertEqual(harness.event_names().count("present_error"), 1)
+        harness.coordinator.event_bus.publish.assert_not_called()
+        error.assert_not_called()
 
     def test_folder_rename_is_ignored_without_the_right_a_bid_or_a_flush(self):
         for arrange in (

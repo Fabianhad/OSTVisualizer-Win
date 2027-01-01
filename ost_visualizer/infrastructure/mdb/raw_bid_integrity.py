@@ -17,6 +17,12 @@ from .schema_contract import (
 )
 
 
+def _shown_uid(uid: str) -> str:
+    if not uid:
+        return "<no UID>"
+    return uid if uid.isascii() and uid.isdecimal() else "<not a number>"
+
+
 @dataclass(frozen=True)
 class RawBidRelationship:
     child_table: str
@@ -35,10 +41,9 @@ class RawBidIntegrityIssue:
     parent_table: str
 
     def format(self) -> str:
-        row_uid = self.row_uid or "<no UID>"
         return (
-            f"{self.table}.UID={row_uid} {self.column}={self.missing_uid} "
-            f"missing {self.parent_table}.UID"
+            f"{self.table}.UID={_shown_uid(self.row_uid)} {self.column} "
+            f"refers to missing {self.parent_table}.UID"
         )
 
 
@@ -49,7 +54,7 @@ class RawBidDuplicateUid:
     count: int
 
     def format(self) -> str:
-        return f"{self.table}.UID={self.uid} occurs {self.count} times"
+        return f"{self.table}.UID={_shown_uid(self.uid)} occurs {self.count} times"
 
 
 @dataclass(frozen=True)
@@ -60,9 +65,9 @@ class RawBidMalformedUid:
     value: str
 
     def format(self) -> str:
-        row_uid = self.row_uid or "<no UID>"
-        value = self.value or "<missing>"
-        return f"{self.table}.UID={row_uid} has malformed {self.column}={value}"
+        return (
+            f"{self.table}.UID={_shown_uid(self.row_uid)} has malformed {self.column}"
+        )
 
 
 @dataclass(frozen=True)
@@ -71,7 +76,9 @@ class RawBidParentCycle:
     uid: str
 
     def format(self) -> str:
-        return f"{self.table}.UID={self.uid} participates in a ParentUID cycle"
+        return (
+            f"{self.table}.UID={_shown_uid(self.uid)} participates in a ParentUID cycle"
+        )
 
 
 @dataclass(frozen=True)
@@ -80,8 +87,7 @@ class RawBidTakeoffPageMismatch:
     uid: str
 
     def format(self) -> str:
-        uid = self.uid or "<no UID>"
-        return f"{self.table}.UID={uid} has a parent on another Page"
+        return f"{self.table}.UID={_shown_uid(self.uid)} has a parent on another Page"
 
 
 @dataclass(frozen=True)
@@ -95,7 +101,7 @@ class RawBidCardinalityIssue:
     def format(self) -> str:
         return (
             f"{self.table} has {self.count} rows for "
-            f"{self.owner_table}.UID={self.owner_uid}; "
+            f"{self.owner_table}.UID={_shown_uid(self.owner_uid)}; "
             f"expected at most {self.maximum}"
         )
 
@@ -302,13 +308,40 @@ RAW_BID_RELATIONSHIPS: tuple[RawBidRelationship, ...] = tuple(
     )
     not in _IMPORT_RECONCILED_OPTIONAL_MASTER_REFERENCES
 )
-_CLEARABLE_EXPORT_REFERENCES = {("BidSettings", "BidPageSelectedUID")}
 _TAKEOFF_GRAPH_REFERENCES = {("BidTakeoffs", "ParentUID")}
 _NULL_REFERENCE_UID = "0"
 _ANNOTATION_TAKEOFF_REFERENCE_COLUMNS = {
     "BidDimensions": ("BidTakeoffFromUID", "BidTakeoffToUID"),
     "BidArrows": ("BidTakeoffFromUID", "BidTakeoffToUID"),
     "BidALines": ("BidTakeoffFromUID", "BidTakeoffToUID"),
+}
+_CLEARABLE_EXPORT_COLUMNS = {
+    "BidSettings": ("BidPageSelectedUID",),
+    "BidAreas": ("ParentUID",),
+    "BidConditionFolders": ("ParentUID",),
+    "BidPageFolders": ("ParentUID",),
+    "BidConditions": ("BidConditionFolderUID", "BidLayerUID"),
+    "BidZones": ("BidLayerUID",),
+    "BidPages": ("BidPageFolderUID", "MasterPageUID"),
+    "BidTakeoffs": (
+        "BidZoneUID",
+        "BidAreaUID",
+        "BidTypAreaUID",
+        "TypGroupTakeoffUID",
+        "TypPageTakeoffUID",
+        "TypGroupMarkerUID",
+    ),
+    **_ANNOTATION_TAKEOFF_REFERENCE_COLUMNS,
+    "BidHighlights": ("BidLayerUID",),
+    "BidTexts": ("BidLayerUID",),
+    "BidCallOuts": ("BidLayerUID",),
+    "BidAnnotationRects": ("BidLayerUID",),
+    "BidAnnotationOvals": ("BidLayerUID",),
+    "BidAnnotationPolygons": ("BidLayerUID",),
+    "BidAnnotationClouds": ("BidLayerUID",),
+    "BidPageSettings": ("BidAreaUID", "BidTypAreaUID"),
+    "BidComments": ("BidLayerUID", "ParentCommentUID"),
+    "BidHotLinks": ("BidPageViewUID", "BidLayerUID"),
 }
 _AUTHORITATIVE_BID_OWNED_UID_TABLES = frozenset(
     {
@@ -645,19 +678,21 @@ def clear_missing_annotation_takeoff_references(
     return cleared
 
 
-def prepare_raw_bid_data_for_export(raw_data: RawBidData) -> RawBidData:
+def prepare_raw_bid_data_for_export(
+    raw_data: RawBidData, cleared_links: Counter[str] | None = None
+) -> RawBidData:
     prepared = clone_raw_bid_data(raw_data)
-    _clear_missing_export_references(prepared)
-    while True:
-        while _prune_export_orphans(prepared):
-            _clear_missing_export_references(prepared)
-        resolution = resolve_takeoff_graph(prepared)
-        if resolution.fatal_issues:
-            raise cannot_export_invalid_takeoff_graph(
-                format_integrity_issues(resolution.fatal_issues)
-            )
-        if not resolution.skipped_count:
-            return prepared
+    while _prune_export_orphans(prepared):
+        pass
+    resolution = resolve_takeoff_graph(prepared)
+    if resolution.fatal_issues:
+        raise cannot_export_invalid_takeoff_graph(
+            format_integrity_issues(resolution.fatal_issues)
+        )
+    cleared = _clear_missing_export_references(prepared)
+    if cleared_links is not None:
+        cleared_links.update(cleared)
+    return prepared
 
 
 def count_rows_left_out_of_export(
@@ -679,13 +714,32 @@ def count_rows_left_out_of_export(
     return left_out
 
 
-def _clear_missing_export_references(raw_data: RawBidData) -> None:
+def _clear_missing_export_references(raw_data: RawBidData) -> Counter[str]:
+    cleared: Counter[str] = Counter()
     rows_by_table = raw_bid_table_rows(raw_data)
-    page_uids = _present_uids(rows_by_table.get("BidPages", []), "UID")
-    for row in raw_data.bid_tables.get("BidSettings", []):
-        selected_uid = str(row.get("BidPageSelectedUID", ""))
-        if is_present_uid(selected_uid) and selected_uid not in page_uids:
-            row["BidPageSelectedUID"] = _NULL_REFERENCE_UID
+    page_uids = _present_uids(rows_by_table["BidPages"], "UID")
+    for relationship in RAW_BID_RELATIONSHIPS:
+        if not _is_clearable_for_export(relationship):
+            continue
+        parent_uids = _present_uids(
+            rows_by_table[relationship.parent_table], relationship.parent_column
+        )
+        for row in rows_by_table[relationship.child_table]:
+            uid = str(row.get(relationship.child_column, ""))
+            if is_present_uid(uid) and uid not in parent_uids:
+                row[relationship.child_column] = _NULL_REFERENCE_UID
+                if (
+                    relationship.child_table not in PAGE_SECTIONS
+                    or str(row.get("BidPageUID", "")) in page_uids
+                ):
+                    cleared[relationship.parent_table] += 1
+    return cleared
+
+
+def _is_clearable_for_export(relationship: RawBidRelationship) -> bool:
+    return relationship.child_column in _CLEARABLE_EXPORT_COLUMNS.get(
+        relationship.child_table, ()
+    )
 
 
 def _prune_export_orphans(raw_data: RawBidData) -> bool:
@@ -723,8 +777,7 @@ def _prune_rows(
         for relationship in RAW_BID_RELATIONSHIPS
         if relationship.child_table == table
         and relationship.parent_table not in _GLOBAL_TABLE_SET
-        and (relationship.child_table, relationship.child_column)
-        not in _CLEARABLE_EXPORT_REFERENCES
+        and not _is_clearable_for_export(relationship)
         and (relationship.child_table, relationship.child_column)
         not in _TAKEOFF_GRAPH_REFERENCES
     ]

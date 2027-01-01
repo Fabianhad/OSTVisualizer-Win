@@ -4386,3 +4386,47 @@ class AnnotationOperationsTextValueTypeTests(unittest.TestCase):
         self.assertEqual(
             conn.execute("SELECT COUNT(*) FROM BidNamedViews").fetchone()[0], 1
         )
+
+
+class AnnotationLayerReplacementTests(unittest.TestCase):
+    TEXTS = "CREATE TABLE BidTexts (UID INTEGER, BidUID INTEGER, BidLayerUID INTEGER)"
+
+    @staticmethod
+    def _layer_of_a_restored_text(conn):
+        spec = InsertAnnotationSpec(
+            "100", "text", [], "", 0.0, layer_uid="99", is_restored=True
+        )
+        (placed,) = RealContractAnnotationOps(conn).with_existing_layers(
+            "x.mdb", "1", [spec]
+        )
+        return placed.layer_uid
+
+    def test_the_last_own_annotation_layer_replaces_a_missing_layer(self):
+        for rows, expected in (
+            (((5, 7, 0), (6, 3, 0)), "5"),
+            (((5, 3, 0), (6, 7, 0)), "6"),
+            (((5, 3, 0), (6, 7, 1)), "5"),
+            (((5, 1, 0), (6, None, 0)), "5"),
+        ):
+            with self.subTest(rows=rows):
+                conn = annotation_database(
+                    self.TEXTS,
+                    "CREATE TABLE BidLayers (UID INTEGER, BidUID INTEGER, Name TEXT, "
+                    "Sequence INTEGER, IsTemplate INTEGER)",
+                )
+                conn.executemany(
+                    "INSERT INTO BidLayers VALUES (?, 1, ' Annotation', ?, ?)", rows
+                )
+                self.assertEqual(self._layer_of_a_restored_text(conn), expected)
+
+    def test_layers_without_order_columns_still_replace_a_missing_layer(self):
+        conn = annotation_database(
+            self.TEXTS,
+            "CREATE TABLE BidLayers (UID INTEGER, BidUID INTEGER, Name TEXT)",
+        )
+        conn.execute("INSERT INTO BidLayers VALUES (5, 1, 'Annotation')")
+        self.assertEqual(self._layer_of_a_restored_text(conn), "5")
+
+    def test_a_database_without_a_layer_table_has_no_layer_to_give(self):
+        conn = annotation_database(self.TEXTS)
+        self.assertEqual(self._layer_of_a_restored_text(conn), "")

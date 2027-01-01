@@ -2811,6 +2811,7 @@ class TakeoffPlanViewOverlayRefreshTests(_TakeoffPlanViewOverlayRefreshFixture):
             scene, QtCore.QRectF(0.0, 0.0, 100.0, 200.0)
         )
         view._white_canvas_item = None
+        view._overlay_align_active = False
         view._takeoff_items = [
             FakePageItem(scene, QtCore.QRectF(-10000.0, -10000.0, 20.0, 20.0))
         ]
@@ -2842,6 +2843,7 @@ class TakeoffPlanViewOverlayRefreshTests(_TakeoffPlanViewOverlayRefreshFixture):
             scene, QtCore.QRectF(0.0, 0.0, 100.0, 200.0)
         )
         view._white_canvas_item = None
+        view._overlay_align_active = False
         view._takeoff_items = []
         view._hotlink_items = []
         view._load_view_applied = True
@@ -7975,6 +7977,7 @@ class TakeoffPlanViewBlankTextTests(_TakeoffPlanViewOverlayRefreshFixture):
 
     CORNERS = (10.0, 20.0, 50.0, 20.0, 50.0, 60.0, 10.0, 60.0)
     BOX = (100.0, 100.0, 80.0, 24.0)
+    WARNING = "ost_visualizer.presentation.utils.annotation_text_refusal.show_warning"
 
     def view(self):
         view = self._make_plan_view()
@@ -8064,14 +8067,49 @@ class TakeoffPlanViewBlankTextTests(_TakeoffPlanViewOverlayRefreshFixture):
                 self.assertEqual(properties["Text"], "Typed")
                 self.assertNotIn(uid, view._current_annotations)
 
-    def test_a_typed_name_that_is_refused_is_not_thrown_away(self):
+    def test_a_new_view_whose_name_is_refused_goes_when_another_edit_begins(self):
+        for following, begin in self.edits().items():
+            with self.subTest(following):
+                view = self.view()
+                uid = self.begin_named_draft(view)
+                items = list(view._uid_to_items[uid])
+                view._active_inline_text_item().setPlainText("Lobby")
+                asked = []
+                view.set_named_view_name_validator(
+                    lambda name, _uid=None, asked=asked: bool(asked.append(name))
+                )
+                editing_uid = begin(view)
+                self.assertEqual(asked, ["Lobby"])
+                self.assertNotIn(uid, view._current_annotations)
+                self.assertNotIn(uid, view._uid_to_items)
+                self.assertNotIn(uid, view._selected_uids)
+                self.assertEqual([item for item in items if item.scene()], [])
+                self.assertEqual(
+                    view._draft_named_view_uid,
+                    editing_uid if following == "named view draft" else None,
+                )
+                self.assertIn(
+                    editing_uid,
+                    (view._editing_text_annotation_uid, view._editing_named_view_uid),
+                )
+                self.assertEqual((self.created, self.flushed), ([], []))
+
+    def test_a_blank_text_draft_that_is_opened_again_stays(self):
+        view = self.view()
+        uid = self.begin_text_draft(view)
+        self.assertTrue(view._begin_text_annotation_edit(uid))
+        self.assertIn(uid, view._current_annotations)
+        self.assertEqual(view._editing_text_annotation_uid, uid)
+
+    def test_a_refused_new_view_name_stays_open_until_another_edit_begins(self):
         view = self.view()
         uid = self.begin_named_draft(view)
         view._active_inline_text_item().setPlainText("Lobby")
         view.set_named_view_name_validator(lambda _name, _uid=None: False)
-        self.assertTrue(view._begin_text_annotation_edit("a1"))
+        view._finish_active_inline_text_edit(commit=True)
+        self.assertTrue(view._begin_named_view_rename(uid))
         self.assertIn(uid, view._current_annotations)
-        self.assertEqual(view._named_view_label_item(uid).toPlainText(), "Lobby")
+        self.assertEqual(view._editing_named_view_uid, uid)
 
     def test_the_selected_item_keeps_its_handles_when_a_blank_draft_goes(self):
         view = self.view()
@@ -8090,13 +8128,61 @@ class TakeoffPlanViewBlankTextTests(_TakeoffPlanViewOverlayRefreshFixture):
                 view = self.view()
                 self.assertTrue(view._begin_text_annotation_edit("a1"))
                 self.text_item.setPlainText(typed)
-                view._finish_text_annotation_edit(commit=True)
+                with patch(self.WARNING) as warning:
+                    view._finish_text_annotation_edit(commit=True)
+                warning.assert_called_once_with(
+                    view,
+                    "Annotation Text",
+                    "Annotation text cannot be empty.",
+                    validation=True,
+                )
                 self.assertEqual(self.text_item.toPlainText(), "Before")
                 self.assertEqual(
                     view._current_annotations["a1"].properties["Text"], "Before"
                 )
                 self.assertFalse(view.is_text_annotation_inline_edit_active())
                 self.assertEqual(self.flushed, [])
+
+    def test_the_blank_text_message_comes_after_the_edit_has_ended(self):
+        view = self.view()
+        self.assertTrue(view._begin_text_annotation_edit("a1"))
+        self.text_item.setPlainText("")
+        seen = []
+
+        def shown(*_args, **_kwargs):
+            seen.append(
+                (
+                    view.is_text_annotation_inline_edit_active(),
+                    self.text_item.toPlainText(),
+                )
+            )
+            view._finish_active_inline_text_edit(commit=True)
+
+        with patch(self.WARNING, side_effect=shown):
+            self.assertTrue(view._begin_named_view_rename("view-1"))
+        self.assertEqual(seen, [(False, "Before")])
+        self.assertEqual(view._editing_named_view_uid, "view-1")
+
+    def test_no_blank_text_message_when_nothing_was_refused(self):
+        def cancel(view):
+            view._finish_text_annotation_edit(commit=False)
+
+        def commit(view):
+            view._finish_text_annotation_edit(commit=True)
+
+        for name, original, typed, end in (
+            ("cancelled", "Before", "", cancel),
+            ("still blank", "", " ", commit),
+            ("changed", "Before", "After", commit),
+            ("window closes", "Before", "", lambda view: view.cleanup()),
+        ):
+            with self.subTest(name), patch(self.WARNING) as warning:
+                view = self.view()
+                view._current_annotations["a1"].properties["Text"] = original
+                self.assertTrue(view._begin_text_annotation_edit("a1"))
+                self.text_item.setPlainText(typed)
+                end(view)
+                warning.assert_not_called()
 
     def test_changed_text_on_a_saved_text_annotation_is_still_saved(self):
         view = self.view()
@@ -22408,7 +22494,12 @@ class TakeoffPlanViewLayerVisibilityTests(_TakeoffPlanViewOverlayRefreshFixture)
     def test_the_empty_layer_hides_unlayered_annotations_like_all_layers(self):
         for name, change in (
             ("empty layer", lambda view, show: view.apply_layer_visibility("", show)),
-            ("all layers", TakeoffPlanView.apply_all_layer_visibility),
+            (
+                "all layers",
+                lambda view, show: view.apply_all_layer_visibility(
+                    show, annotations_without_a_layer=show
+                ),
+            ),
         ):
             with self.subTest(name):
                 view = self._layered_view()
@@ -22422,6 +22513,30 @@ class TakeoffPlanViewLayerVisibilityTests(_TakeoffPlanViewOverlayRefreshFixture)
                 change(view, True)
                 self.assertTrue(view._current_annotations["a3"].visible)
                 self.assertTrue(self._visible(view)["a3"])
+
+    def test_all_layers_keep_unlayered_annotations_as_told(self):
+        for show, unlayered in ((False, True), (True, False)):
+            with self.subTest(show=show):
+                view = self._layered_view()
+                view._current_annotations["a3"].visible = not unlayered
+                self.assertIs(
+                    view.apply_all_layer_visibility(
+                        show, annotations_without_a_layer=unlayered
+                    ),
+                    True,
+                )
+                self.assertEqual(
+                    {
+                        uid: annotation.visible
+                        for uid, annotation in view._current_annotations.items()
+                    },
+                    {"a1": show, "a2": show, "a3": unlayered},
+                )
+                visible = self._visible(view)
+                self.assertEqual(
+                    [visible[uid] for uid in ("a1", "a2", "a3")],
+                    [show, show, unlayered],
+                )
 
     def test_the_empty_layer_leaves_the_items_of_other_layers_alone(self):
         view = self._layered_view()
@@ -22438,7 +22553,12 @@ class TakeoffPlanViewLayerVisibilityTests(_TakeoffPlanViewOverlayRefreshFixture)
         view._current_bid_page_uid = None
         calls = self._record(view, "update_selection_visuals")
         self.assertIs(view.apply_layer_visibility("L1", False, {}), False)
-        self.assertIs(view.apply_all_layer_visibility(False, {}), False)
+        self.assertIs(
+            view.apply_all_layer_visibility(
+                False, {}, annotations_without_a_layer=False
+            ),
+            False,
+        )
         self.assertEqual(calls, [])
         self.assertEqual(view._hidden_layer_uids, set())
         self.assertNotEqual(view._current_conditions, {})
@@ -22455,7 +22575,12 @@ class TakeoffPlanViewLayerVisibilityTests(_TakeoffPlanViewOverlayRefreshFixture)
             "c2": Condition(uid="c2", layer_uid="L2", layer_visible=False),
         }
         view._current_annotations["a2"].layer_uid = "L9"
-        self.assertIs(view.apply_all_layer_visibility(False, conditions), True)
+        self.assertIs(
+            view.apply_all_layer_visibility(
+                False, conditions, annotations_without_a_layer=False
+            ),
+            True,
+        )
         self.assertIs(view._current_conditions, conditions)
         self.assertEqual(view._hidden_layer_uids, {"L1", "L2", "L9"})
         self.assertFalse(
@@ -22483,7 +22608,7 @@ class TakeoffPlanViewLayerVisibilityTests(_TakeoffPlanViewOverlayRefreshFixture)
     def test_changing_every_layer_with_only_annotation_layers_hides_those(self):
         view = self._layered_view()
         view._current_conditions = {}
-        view.apply_all_layer_visibility(False)
+        view.apply_all_layer_visibility(False, annotations_without_a_layer=False)
         self.assertEqual(view._hidden_layer_uids, {"L1", "L2"})
 
     def test_showing_every_layer_clears_the_hidden_layers(self):
@@ -22491,7 +22616,10 @@ class TakeoffPlanViewLayerVisibilityTests(_TakeoffPlanViewOverlayRefreshFixture)
         view._hidden_layer_uids = {"L1", "L2", "L9"}
         for annotation in view._current_annotations.values():
             annotation.visible = False
-        self.assertIs(view.apply_all_layer_visibility(True), True)
+        self.assertIs(
+            view.apply_all_layer_visibility(True, annotations_without_a_layer=True),
+            True,
+        )
         self.assertEqual(view._hidden_layer_uids, set())
         self.assertTrue(
             all(annotation.visible for annotation in view._current_annotations.values())
@@ -30693,3 +30821,24 @@ class LoadedPlanViewSqlGeometryTests(input_fixtures._LoadedPlanViewFixture):
         self._grant()
         self.assertEqual(len(self.write.queued_geometry), 1)
         self.assertEqual(self._open_leases(), [self.granted[1]])
+
+    def test_a_waiting_turn_is_dropped_when_a_selected_item_was_deleted_meanwhile(self):
+        view = self._sql_view()
+        self._move_first_line(view)
+        view.set_selected_uids({"41", "42"})
+        view.rotate_selected_takeoffs(90.0)
+        self.assertTrue(
+            view.refresh_current_page_overlays(
+                view._current_page,
+                [view._current_takeoffs[uid] for uid in ("40", "41")],
+                view._current_conditions,
+                view._current_color_map,
+                bid_ref=view._current_bid_ref,
+                annotations=[],
+                force_overlay_refresh=True,
+            )
+        )
+        self.assertEqual(view._selected_uids, {"41"})
+        view.set_geometry_edit_lease_granted({"41", "42"})
+        self.assertEqual(len(self.write.queued_geometry), 1)
+        self.assertEqual(view._current_takeoffs["41"].position, self.SECOND)

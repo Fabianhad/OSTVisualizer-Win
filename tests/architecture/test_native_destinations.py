@@ -1,4 +1,5 @@
 import importlib.util
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,6 +41,20 @@ class NativeDestinationTests(unittest.TestCase):
         )
         self.assertEqual(check_architecture.cmake_destination_problems(self.text), [])
 
+    def test_no_built_module_lacks_its_install_or_copy_step(self):
+        modules = sorted(set(check_architecture._NB_MODULE_RE.findall(self.text)))
+        folders = check_architecture.PYD_ALLOWED_DIRS
+        installs = sorted(
+            (target, check_architecture._DESTINATION_RE.findall(body))
+            for target, body in check_architecture._INSTALL_RE.findall(self.text)
+        )
+        self.assertEqual(installs, [(name, [folders[name]] * 2) for name in modules])
+        copies = sorted(
+            (target, destination)
+            for destination, target in check_architecture._COPY_RE.findall(self.text)
+        )
+        self.assertEqual(copies, [(name, folders[name]) for name in modules])
+
     def test_wrong_install_or_copy_destinations_are_reported(self):
         wrong_install = self.text.replace(
             "LIBRARY DESTINATION ost_visualizer/presentation/components/plan_view/components\n"
@@ -73,6 +88,22 @@ class NativeDestinationTests(unittest.TestCase):
                 )
             ],
         )
+
+    def test_a_built_module_without_an_install_or_copy_step_is_reported(self):
+        install = re.compile(r"install\(TARGETS\s+ost_dxf\b.*?\)", re.DOTALL)
+        copy = re.compile(r"\S+/\$<TARGET_FILE_NAME:ost_dxf>")
+        for step, pattern, replacement in (
+            ("install", install, ""),
+            ("install", install, "install(TARGETS ost_dxf LIBRARY DESTINATION lib)"),
+            ("copy", copy, ""),
+        ):
+            with self.subTest(step=step, replacement=replacement):
+                broken, count = pattern.subn(replacement, self.text)
+                self.assertEqual(count, 1)
+                self.assertEqual(
+                    check_architecture.cmake_destination_problems(broken),
+                    [f"ost_dxf has no {step} step"],
+                )
 
     def test_unlisted_and_unbuilt_modules_are_reported(self):
         extra = self.text + "\nnanobind_add_module(ost_linework src/x.cpp)\n"

@@ -883,9 +883,9 @@ class ImportOperationsRelationshipTests(unittest.TestCase):
                 (
                     "Failed inserting into [BidAreas], row_uid=30, "
                     "columns=['BidUID', 'Name', 'UID'], "
-                    "error=UNIQUE constraint failed: BidAreas.UID"
+                    "error=Error"
                 ),
-                "Failed to write imported OST data to target.mdb",
+                "Failed to write imported OST data to target.mdb: Error",
             ],
         )
         for table, column, expected in (
@@ -1082,12 +1082,12 @@ class ImportOperationsFailureAndRollbackTests(unittest.TestCase):
                 (
                     "Failed inserting into [BidTakeoffs], row_uid=40, "
                     "columns=['BidPageUID', 'UID'], "
-                    "error=UNIQUE constraint failed: BidTakeoffs.UID"
+                    "error=Error"
                 ),
-                "Failed to write imported OST data to target.mdb",
+                "Failed to write imported OST data to target.mdb: Error",
             ],
         )
-        self.assertIs(logs.records[1].exc_info[0], pyodbc.Error)
+        self.assertIsNone(logs.records[1].exc_info)
         self._assert_rolled_back(connection, (7,))
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM BidTakeoffs").fetchone()[0], 0
@@ -1150,9 +1150,10 @@ class ImportOperationsFailureAndRollbackTests(unittest.TestCase):
                 self.assertIs(outcome, False)
                 self.assertEqual(
                     logs.records[-1].getMessage(),
-                    "Failed to write imported OST data to target.mdb",
+                    "Failed to write imported OST data to target.mdb: "
+                    f"{error_type.__name__}",
                 )
-                self.assertIs(logs.records[-1].exc_info[0], error_type)
+                self.assertIsNone(logs.records[-1].exc_info)
                 self.assertEqual(
                     connection.execute("SELECT COUNT(*) FROM CdnTypes").fetchone()[0],
                     0,
@@ -1189,7 +1190,12 @@ class ImportOperationsFailureAndRollbackTests(unittest.TestCase):
                 "target.mdb", raw_data, self._transform_to(remapped)
             )
         self.assertIs(outcome, False)
-        self.assertIs(logs.records[-1].exc_info[0], BidNumberAllocationUnavailableError)
+        self.assertEqual(
+            logs.records[-1].getMessage(),
+            "Failed to write imported OST data to target.mdb: "
+            "BidNumberAllocationUnavailableError",
+        )
+        self.assertIsNone(logs.records[-1].exc_info)
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM CdnTypes").fetchone()[0], 0
         )
@@ -1215,7 +1221,11 @@ class ImportOperationsFailureAndRollbackTests(unittest.TestCase):
                 "target.mdb", raw_data, self._transform_to(remapped)
             )
         self.assertIs(outcome, False)
-        self.assertIs(logs.records[-1].exc_info[0], ValueError)
+        self.assertEqual(
+            logs.records[-1].getMessage(),
+            "Failed to write imported OST data to target.mdb: ValueError",
+        )
+        self.assertIsNone(logs.records[-1].exc_info)
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM CdnTypes").fetchone()[0], 0
         )
@@ -1261,7 +1271,7 @@ class ImportOperationsFailureAndRollbackTests(unittest.TestCase):
                 (
                     "Failed inserting into [BidAreas], row_uid=30, "
                     "columns=['Name', 'Sequence', 'UID'], "
-                    "error=UNIQUE constraint failed: BidAreas.UID"
+                    "error=Error"
                 )
             ],
         )
@@ -1284,7 +1294,7 @@ class ImportOperationsFailureAndRollbackTests(unittest.TestCase):
             [
                 (
                     "Failed inserting into [BidTakeoffs], row_uid=, columns=['Name'], "
-                    "error=NOT NULL constraint failed: BidTakeoffs.Name"
+                    "error=Error"
                 )
             ],
         )
@@ -2073,7 +2083,8 @@ class ImportOperationsEmployeeReferenceWiringTests(unittest.TestCase):
                 "target.mdb", raw_data, lambda *_args: RawBidData(bid_row={"UID": "50"})
             )
         self.assertIs(result, False)
-        self.assertIn("matching UIDs 300, 304", logs.output[0])
+        self.assertIn("AmbiguousMasterDataIdentityError", logs.output[0])
+        self.assertNotIn("matching UIDs 300, 304", logs.output[0])
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM Employees").fetchone()[0], 0
         )
@@ -2578,7 +2589,7 @@ class ImportOperationsStoredValueContractTests(unittest.TestCase):
             [
                 (
                     "Failed inserting into [BidAreas], row_uid=, columns=['Name'], "
-                    "error=NOT NULL constraint failed: BidAreas.Name"
+                    "error=Error"
                 )
             ],
         )

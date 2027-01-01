@@ -46,6 +46,7 @@ from tests.presentation.visualization.meshing.page_flip_support import (
 from tests.presentation.visualization.native_plane_support import FakeProjectData
 
 _STORED_SIZE = (400.0, 300.0)
+_MISSING_SIZES = ((0.0, 0.0), (0.0, 300.0), (400.0, 0.0))
 _OTHER_SIZES = ((416.0, 312.0), (384.0, 288.0), (416.0, 300.0), (400.0, 330.0))
 _DRAWING_MARKS = ((60.0, 60.0), (340.0, 80.0), (200.0, 250.0))
 _OVERLAY_MARKS = ((60.0, 120.0), (340.0, 140.0), (100.0, 250.0))
@@ -92,6 +93,8 @@ def _tile_shows_ink(plane, grid, frame, pixels, x, y):
 
 
 class NativePlaneAlignmentTests(unittest.TestCase):
+    stored_size = _STORED_SIZE
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -107,8 +110,8 @@ class NativePlaneAlignmentTests(unittest.TestCase):
             name="A1",
             image_path=str(drawing),
             overlay_image_path=str(self.overlay),
-            width_pts=_STORED_SIZE[0],
-            height_pts=_STORED_SIZE[1],
+            width_pts=self.stored_size[0],
+            height_pts=self.stored_size[1],
             scale_factor1=1.0,
             scale_factor2=144.0,
             rotation=rotation,
@@ -128,7 +131,8 @@ class NativePlaneAlignmentTests(unittest.TestCase):
         ).build_for_scene([page.uid], {page.uid: 0.0})
         self.assertIsNotNone(plane)
         page_infos = VisualizationService._snapshot_page_render_info(
-            SimpleNamespace(project_data=data), [page.uid]
+            SimpleNamespace(project_data=data, _page_size_provider=self.cache),
+            [page.uid],
         )
         condition = Condition(
             uid="area", condition_type=Condition.TYPE_AREA, thickness=1.0
@@ -187,6 +191,22 @@ class NativePlaneAlignmentTests(unittest.TestCase):
         drawing = self.directory / "drawing.pdf"
         _write_pdf(drawing, *_STORED_SIZE, _DRAWING_MARKS)
         self.check_every_orientation(drawing)
+
+    def test_a_pdf_drawing_gives_a_page_without_a_stored_size_its_size(self):
+        drawing = self.directory / "drawing.pdf"
+        _write_pdf(drawing, *_STORED_SIZE, _DRAWING_MARKS)
+        for stored_size in _MISSING_SIZES:
+            self.stored_size = stored_size
+            with self.subTest(stored_size=stored_size):
+                self.check_every_orientation(drawing)
+
+    def test_the_zoom_tiles_of_a_page_without_a_stored_size_lie_under_the_takeoffs(
+        self,
+    ):
+        drawing = self.directory / "drawing.pdf"
+        _write_pdf(drawing, *_STORED_SIZE, _DRAWING_MARKS)
+        self.stored_size = (0.0, 0.0)
+        self.assert_zoom_tiles_show_the_marks_under_their_takeoffs(drawing)
 
     def test_a_drawing_of_another_size_lies_under_its_takeoffs(self):
         for size in _OTHER_SIZES:

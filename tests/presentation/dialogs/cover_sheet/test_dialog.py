@@ -2312,12 +2312,15 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
             current = dialog.plan_tree.currentItem()
             scroll = dialog.plan_tree.verticalScrollBar().value()
             QtCore.QTimer.singleShot(0, edit_nested)
-            if kind == "employee":
-                dialog._btn_employees.click()
-                combo = dialog.combo_estimator
-            else:
-                dialog._btn_job_status_picker.click()
-                combo = dialog.combo_job_status
+            with mock.patch(
+                "ost_visualizer.presentation.dialogs.cover_sheet.dialog.show_warning"
+            ) as warning:
+                if kind == "employee":
+                    dialog._btn_employees.click()
+                    combo = dialog.combo_estimator
+                else:
+                    dialog._btn_job_status_picker.click()
+                    combo = dialog.combo_job_status
             if errors:
                 raise errors[0]
             expected_label = {
@@ -2326,6 +2329,7 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
             }.get(operation, "Same")
             self.assertEqual(combo.currentData(), "2")
             self.assertEqual(combo.currentText(), expected_label)
+            self.assertEqual(warning.call_count, int(operation == "delete_current"))
             self.assertEqual(dialog.edit_project_name.text(), "Unsaved project")
             self.assertEqual(dialog.edit_notes.toPlainText(), "Unsaved notes")
             self.assertEqual(dialog.plan_tree.selectedItems(), selected)
@@ -8218,6 +8222,249 @@ class CoverSheetDialogPickerTests(_DialogCoverSheetPathFixture):
                         * told,
                     )
 
+    def _open_with_stored_entries(self, change_data=None):
+        bus = EventBus()
+        data = _editable_stored_bid()
+        if change_data is not None:
+            change_data(data)
+        lists = {
+            "job_statuses": list(data.job_statuses),
+            "employees": list(data.employees),
+        }
+        dialog = self._open(
+            data,
+            event_bus=bus,
+            database_id="db",
+            reload_job_statuses_fn=lambda: list(lists["job_statuses"]),
+            reload_employees_fn=lambda: (list(lists["employees"]), []),
+        )
+
+        def remove(*uids):
+            for rows in lists.values():
+                rows[:] = [row for row in rows if row.uid not in uids]
+
+        return dialog, bus, lists, remove
+
+    STORED_UIDS: ClassVar[dict] = {"combo_job_status": "12", "combo_estimator": "34"}
+
+    def test_a_stored_entry_another_user_deleted_is_told_once(self):
+        for (button, combo, window), family, _other, _stored, message in self.GONE:
+            uid = self.STORED_UIDS[combo]
+            for picker_open in (False, True):
+                with self.subTest(combo, picker_open=picker_open):
+                    dialog, bus, lists, remove = self._open_with_stored_entries()
+
+                    def delete_it(bus=bus, family=family, remove=remove, uid=uid):
+                        remove(uid)
+                        self._publish(bus, family)
+                        self.app.processEvents()
+
+                    def execute(picker, delete_it=delete_it):
+                        delete_it()
+                        picker.reject()
+                        return picker.result()
+
+                    def cancel(picker):
+                        picker.reject()
+                        return picker.result()
+
+                    with patch(self.MODULE + "show_warning") as warning:
+                        if picker_open:
+                            with patch.object(window, "exec", execute):
+                                getattr(dialog, button).click()
+                        else:
+                            delete_it()
+                        warning.assert_called_once_with(
+                            dialog, COVER_SHEET_DIALOG_TITLE_COVER_SHEET, message
+                        )
+                        lists["job_statuses"].append(JobStatus("77", "Later"))
+                        lists["employees"].append(Employee("77", first_name="Later"))
+                        self._publish(bus, family)
+                        self.app.processEvents()
+                        with patch.object(window, "exec", cancel):
+                            getattr(dialog, button).click()
+                        self.app.processEvents()
+                        warning.assert_called_once()
+                    field = getattr(dialog, combo)
+                    self.assertGreater(field.findText("Later"), -1)
+                    self.assertEqual(field.currentText(), f"Unknown ({uid})")
+                    self.assertEqual(dialog.get_changes(), {})
+
+    def test_a_stored_entry_that_is_gone_when_the_picker_closes_is_told_once(self):
+        for (button, combo, window), _family, _other, _stored, message in self.GONE:
+            uid = self.STORED_UIDS[combo]
+            for draft, shown, told in (
+                (None, f"Unknown ({uid})", 1),
+                ("Typed", "Typed", 0),
+                ("", "", 0),
+            ):
+                with self.subTest(combo, draft=draft):
+                    dialog, _bus, _lists, remove = self._open_with_stored_entries()
+                    field = getattr(dialog, combo)
+                    if draft is not None:
+                        field.setEditText(draft)
+
+                    def execute(picker, remove=remove, uid=uid):
+                        remove(uid)
+                        picker.reject()
+                        return picker.result()
+
+                    with (
+                        patch.object(window, "exec", execute),
+                        patch(self.MODULE + "show_warning") as warning,
+                    ):
+                        getattr(dialog, button).click()
+                        getattr(dialog, button).click()
+                    self.assertEqual(field.currentText(), shown)
+                    self.assertEqual(
+                        warning.call_args_list,
+                        [
+                            mock.call(
+                                dialog, COVER_SHEET_DIALOG_TITLE_COVER_SHEET, message
+                            )
+                        ]
+                        * told,
+                    )
+
+    def test_a_deleted_stored_entry_the_field_does_not_show_is_not_told(self):
+        def forget(data):
+            data.job_statuses = data.job_statuses[:1]
+            data.employees = data.employees[:1]
+
+        for (_button, combo, _window), family, other, _stored, _message in self.GONE:
+            uid = self.STORED_UIDS[combo]
+            for name, change_data, prepare, shown in (
+                ("missing at opening", forget, None, f"Unknown ({uid})"),
+                (
+                    "another choice",
+                    None,
+                    lambda field, other=other: field.setCurrentIndex(
+                        field.findText(other)
+                    ),
+                    other,
+                ),
+                ("typed", None, lambda field: field.setEditText("Typed"), "Typed"),
+                ("emptied", None, lambda field: field.setEditText(""), ""),
+            ):
+                with self.subTest(combo, case=name):
+                    dialog, bus, lists, remove = self._open_with_stored_entries(
+                        change_data
+                    )
+                    field = getattr(dialog, combo)
+                    if prepare is not None:
+                        prepare(field)
+                    remove(uid)
+                    lists["job_statuses"].append(JobStatus("77", "Later"))
+                    lists["employees"].append(Employee("77", first_name="Later"))
+                    with patch(self.MODULE + "show_warning") as warning:
+                        self._publish(bus, family)
+                        self.app.processEvents()
+                    self.assertGreater(field.findText("Later"), -1)
+                    self.assertEqual(field.currentText(), shown)
+                    warning.assert_not_called()
+
+    def test_entries_deleted_together_are_told_in_one_message(self):
+        (_, _, _, _, status_gone), (_, _, _, _, employee_gone) = self.GONE
+        both = f"{employee_gone}\n\n{status_gone}"
+        for name, choose, uids, message in (
+            ("stored status and estimator", (), ("12", "34"), both),
+            (
+                "chosen and stored status",
+                ("combo_job_status",),
+                ("11", "12"),
+                status_gone,
+            ),
+            (
+                "chosen and stored estimator",
+                ("combo_estimator",),
+                ("33", "34"),
+                employee_gone,
+            ),
+            (
+                "all four",
+                ("combo_job_status", "combo_estimator"),
+                ("11", "12", "33", "34"),
+                both,
+            ),
+        ):
+            with self.subTest(name):
+                dialog, bus, _lists, remove = self._open_with_stored_entries()
+                for combo in choose:
+                    field = getattr(dialog, combo)
+                    field.setCurrentIndex(
+                        field.findText("Open" if "status" in combo else "Alice")
+                    )
+                remove(*uids)
+                with patch(self.MODULE + "show_warning") as warning:
+                    self._publish(bus, "employees", "job_statuses")
+                    self.app.processEvents()
+                    self._publish(bus, "employees", "job_statuses")
+                    self.app.processEvents()
+                warning.assert_called_once_with(
+                    dialog, COVER_SHEET_DIALOG_TITLE_COVER_SHEET, message
+                )
+                self.assertEqual(dialog.get_changes(), {})
+
+    def test_a_status_deleted_while_the_picker_saves_is_told_once(self):
+        for picked, shown in (("Open", "Won"), ("Won", "Unknown (12)")):
+            with self.subTest(picked):
+                dialog, bus, _lists, remove = self._open_with_stored_entries()
+                dialog.combo_job_status.setCurrentIndex(
+                    dialog.combo_job_status.findText(picked)
+                )
+                uid = dialog.combo_job_status.currentData()
+
+                def save(_changes, completed, bus=bus, remove=remove, uid=uid):
+                    remove(uid)
+                    self._publish(bus, "job_statuses")
+                    self.app.processEvents()
+                    completed(True, {})
+                    return True
+
+                def execute(picker):
+                    picker.btn_select.click()
+                    return picker.result()
+
+                dialog._save_job_statuses_async_fn = save
+                with (
+                    patch.object(JobStatusesDialog, "exec", execute),
+                    patch(self.MODULE + "show_warning") as warning,
+                ):
+                    dialog._btn_job_status_picker.click()
+                    self.app.processEvents()
+                warning.assert_called_once()
+                self.assertEqual(dialog.combo_job_status.currentText(), shown)
+
+    def test_a_change_of_another_user_refreshes_the_open_job_status_picker(self):
+        dialog, bus, lists, _remove = self._open_with_stored_entries()
+        seen = []
+
+        def execute(picker):
+            lists["job_statuses"][:] = [
+                JobStatus("12", "Won it", sequence=1),
+                JobStatus("77", "Added", sequence=2),
+            ]
+            for family in ("employees", "job_statuses"):
+                self._publish(bus, family)
+                seen.append(
+                    [
+                        picker.tree.topLevelItem(row).text(1)
+                        for row in range(picker.tree.topLevelItemCount())
+                    ]
+                )
+            picker.reject()
+            return picker.result()
+
+        with (
+            patch.object(JobStatusesDialog, "exec", execute),
+            patch(self.MODULE + "show_warning") as warning,
+        ):
+            dialog._btn_job_status_picker.click()
+            self.app.processEvents()
+        self.assertEqual(seen, [["Open", "Won", "Closed"], ["Won it", "Added"]])
+        self.assertEqual(dialog.combo_job_status.currentText(), "Won it")
+        warning.assert_not_called()
+
     def _open_with_a_third_entry(self):
         data = _editable_stored_bid()
         data.job_statuses.append(JobStatus(uid="77", name="Third", sequence=7))
@@ -8595,7 +8842,10 @@ class CoverSheetDialogPickerTests(_DialogCoverSheetPathFixture):
                     _editable_stored_bid(),
                     event_bus=bus,
                     database_id="db",
-                    reload_employees_fn=lambda: ([], []),
+                    reload_employees_fn=lambda: (
+                        [Employee("34", first_name="Bob")],
+                        [],
+                    ),
                     reload_job_statuses_fn=lambda: [
                         JobStatus(uid="12", name="Won", locked=True)
                     ],

@@ -789,6 +789,32 @@ class ThreejsExportLayerTests(unittest.TestCase):
             export_options["display_mode_2d"], Config.DISPLAY_MODE_TRANSPARENT
         )
 
+    def test_the_pages_of_each_export_are_named_once_each_and_not_again_later(self):
+        strategy = _ExportStrategy("html")
+        project_data = _ProjectData()
+        for page in project_data.pages.values():
+            page.name, page.image_path = "Plan", "plan.pdf"
+        service = ExportService(
+            _Provider(strategy),
+            project_data,
+            PageVisualizationMetadataService(project_data),
+        )
+        for left_out in (("page-1", "page-2"), ("page-2",), ()):
+            with self.subTest(left_out=left_out):
+
+                def export(conditions, takeoffs, path, *, report=left_out, **options):
+                    for page_uid in report:
+                        options["on_page_without_drawing"](page_uid)
+                    return True
+
+                strategy.execute_export = export
+                result = service.export(
+                    Config(), ExportRequestDto(["page-1", "page-2"], "html", "a.html")
+                )
+                self.assertEqual(
+                    result.pages_without_drawing, ("Plan",) * len(left_out)
+                )
+
     def test_non_html_export_keeps_visible_only_collection(self):
         strategy = _ExportStrategy("obj")
         strategy.name = "OBJ"

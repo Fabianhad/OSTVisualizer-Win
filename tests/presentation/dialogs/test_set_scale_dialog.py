@@ -198,7 +198,7 @@ class SetScaleDialogChoiceTests(unittest.TestCase):
         dialog = SetScaleDialog(
             None, None, sf1, sf2, lambda s: saved.append(s) or True, **options
         )
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(delete, dialog)
         return dialog
 
     def test_each_stored_predefined_scale_opens_as_that_scale(self):
@@ -406,7 +406,7 @@ class SetScaleDialogChoiceTests(unittest.TestCase):
             for button in ("_apply_btn", "_ok_btn"):
                 with self.subTest(message=message, button=button):
                     dialog = SetScaleDialog(None, None, 1.0, 48.0, save)
-                    self.addCleanup(dialog.deleteLater)
+                    self.addCleanup(delete, dialog)
                     dialog._apply_all_check.setChecked(True)
                     dialog.show()
                     with patch(_WARNING) as warning:
@@ -483,7 +483,7 @@ class SetScaleDialogQueuedSaveTests(unittest.TestCase):
             lambda _settings: self.fail("SQL must not use the synchronous save"),
             save_async_fn=save_async,
         )
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(delete, dialog)
         dialog._custom_radio.setChecked(True)
         dialog._custom_factor2_edit.setText("96")
         dialog.show()

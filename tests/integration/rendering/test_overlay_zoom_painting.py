@@ -128,15 +128,7 @@ class _PlanViewHarness(unittest.TestCase):
             AnnotationItemRenderer(coordinates),
             LinearGeometry(),
         )
-
-        def release():
-            if isValid(view):
-                view.cleanup()
-                view.close()
-                delete(view)
-            self.app.processEvents()
-
-        self.addCleanup(release)
+        self.addCleanup(self.release, view)
         view.resize(800, 600)
         view.show()
         self.app.processEvents()
@@ -165,6 +157,13 @@ class _PlanViewHarness(unittest.TestCase):
         self.settle(view)
         return view
 
+    def release(self, view):
+        if isValid(view):
+            view.cleanup()
+            view.close()
+            delete(view)
+        self.app.processEvents()
+
     def settle(self, view, quiet=0.4, limit=30.0):
         start = time.perf_counter()
         last_state = None
@@ -175,6 +174,8 @@ class _PlanViewHarness(unittest.TestCase):
             state = (
                 view._pending_page_data is None,
                 view._visible_frame_request_id,
+                view._base_raster_request_id,
+                view._zoom_debouncer._timer.isActive(),
                 id(view._visible_frame_item),
             )
             if state != last_state:
@@ -184,6 +185,8 @@ class _PlanViewHarness(unittest.TestCase):
                 time.perf_counter() - last_change > quiet
                 and view._pending_page_data is None
                 and not view._visible_frame_request_id
+                and not view._base_raster_request_id
+                and not view._zoom_debouncer._timer.isActive()
             ):
                 return
         self.fail("the view did not settle")
@@ -495,6 +498,7 @@ class OverlayPlacementAtEveryZoomTests(_PlanViewHarness):
                     change(view)
                     self.settle(view)
                     self.assert_every_zoom_shows_the_new_placement(view, fresh)
+                self.release(view)
 
 
 class AlignMagnifierCostTests(_PlanViewHarness):

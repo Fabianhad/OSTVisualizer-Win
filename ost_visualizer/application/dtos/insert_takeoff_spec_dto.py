@@ -14,3 +14,4 @@ class InsertTakeoffSpec:
     is_negative: bool = False
     raw_extras: dict[str, Any] = field(default_factory=dict)
     source_bid_uid: str | None = None
+    keeps_guid: bool = False

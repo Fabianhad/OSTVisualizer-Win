@@ -428,11 +428,17 @@ class ViewStateOwnershipContractTests(ViewportHarness):
         self.assertIsNone(self.side._preserved_view_state)
 
     def test_a_non_positive_state_handed_to_the_next_load_is_ignored(self):
-        self.side.set_view_state_for_next_load((0.0, 1.0, 1.0))
+        page = self.data.page
+        self.scroll_without_publishing(self.main)
+        stored = self.main.get_view_state()
+        self.main.reset_view()
+        self.assertNotAlmostEqual(self.main.get_view_state()[0], stored[0], places=3)
+        page.zoom_fac, page.current_x, page.current_y = stored
         self.main.set_view_state_for_next_load((0.0, 1.0, 1.0))
-        self.data.page.flip_x = True
-        self.viewer.update_plan_view(self.data.page.uid, force_overlay_refresh=True)
+        page.flip_x = True
+        self.viewer.update_plan_view(page.uid, force_overlay_refresh=True)
         self._wait_for_pages_loaded()
+        self.assertAlmostEqual(self.main.get_view_state()[0], stored[0], places=5)
         self.assertIsNone(self.main._pending_load_view_state)
         self.assertIsNone(self.main._preserved_view_state)
 
@@ -444,10 +450,14 @@ class ViewStateOwnershipContractTests(ViewportHarness):
         self.viewer.update_plan_view(self.data.page.uid, force_overlay_refresh=True)
         self._wait_for_pages_loaded()
         self.assertIsNone(self.main._preserved_view_state)
-        self.main._preserved_view_state = (9.0, 9.0, 9.0)
+        page = self.data.page
+        stored = self.main.get_view_state()
         self.main.clear()
-        self.viewer.update_plan_view(self.data.page.uid)
+        page.zoom_fac, page.current_x, page.current_y = stored
+        self.main._preserved_view_state = (stored[0] * 2, *stored[1:])
+        self.viewer.update_plan_view(page.uid)
         self._wait_for_pages_loaded()
+        self.assertAlmostEqual(self.main.get_view_state()[0], stored[0], places=5)
         self.assertIsNone(self.main._preserved_view_state)
 
 

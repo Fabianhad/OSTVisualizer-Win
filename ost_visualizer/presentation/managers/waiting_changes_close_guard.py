@@ -19,12 +19,15 @@ from ..texts import (
     WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_NOT_SAVED_YET,
     WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_THE_DATABASE_WAS_NOT,
     WAITING_CHANGES_CLOSE_GUARD_LOG_THE_CONNECTION_CAME_BACK,
+    WAITING_CHANGES_CLOSE_GUARD_LOG_UNLOADING_WITH_CHANGES_NOT_SAVED,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_ARE_WAITING,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_ARE_WAITING_BECAUSE_THE_DATABASE,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_ARE_WAITING_BEING_RELOADED,
+    WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_OF_NAME_ARE_WAITING,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_CHANGE_IS_WAITING,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_CHANGE_IS_WAITING_BECAUSE_THE_DATABASE,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_CHANGE_IS_WAITING_BEING_RELOADED,
+    WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_CHANGE_OF_NAME_IS_WAITING,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_SETTING_COULD_NOT_BE_SAVED,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_SETTING_OF_NAME_COULD_NOT,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_SETTINGS_COULD_NOT_BE_SAVED,
@@ -334,10 +337,60 @@ class WaitingChangesCloseGuard(QtCore.QObject):
             WAITING_CHANGES_CLOSE_GUARD_BUTTON_UNLOAD_ANYWAY,
         )
 
-    @staticmethod
-    def _confirm_without_settings(
-        parent: QtWidgets.QWidget | None, title: str, message: str, anyway_label: str
+    def changes_waiting_for_a_reload(self, database_id: str) -> int:
+        if database_id not in self._databases_to_reload():
+            return 0
+        return self._collaboration.writes_waiting_for_reconnect(
+            database_id
+        ) + self._deferred_persistence.held_count(database_id)
+
+    def confirm_unload_without_reload(
+        self, parent: QtWidgets.QWidget | None, name: str, database_id: str
     ) -> bool:
+        while count := self.changes_waiting_for_a_reload(database_id):
+            message = (
+                WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_CHANGE_OF_NAME_IS_WAITING
+                if count == 1
+                else WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_OF_NAME_ARE_WAITING
+            )
+            answer = self._ask_anyway(
+                parent,
+                FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE,
+                message.format(name=name, count=count),
+                WAITING_CHANGES_CLOSE_GUARD_BUTTON_UNLOAD_ANYWAY,
+                offer_reload=True,
+            )
+            if answer == WAITING_CHANGES_CLOSE_GUARD_BUTTON_UNLOAD_ANYWAY:
+                logger.warning(
+                    WAITING_CHANGES_CLOSE_GUARD_LOG_UNLOADING_WITH_CHANGES_NOT_SAVED,
+                    count,
+                )
+                return True
+            if (
+                answer != WAITING_CHANGES_CLOSE_GUARD_BUTTON_RELOAD
+                or self._reload_database(database_id)
+            ):
+                return False
+        return False
+
+    def _confirm_without_settings(
+        self,
+        parent: QtWidgets.QWidget | None,
+        title: str,
+        message: str,
+        anyway_label: str,
+    ) -> bool:
+        return self._ask_anyway(parent, title, message, anyway_label) == anyway_label
+
+    @staticmethod
+    def _ask_anyway(
+        parent: QtWidgets.QWidget | None,
+        title: str,
+        message: str,
+        anyway_label: str,
+        *,
+        offer_reload: bool = False,
+    ) -> str:
         log_user_notice(logging.WARNING, title, message, logger=logger)
         box = QtWidgets.QMessageBox(
             QtWidgets.QMessageBox.Icon.Warning,
@@ -350,14 +403,20 @@ class WaitingChangesCloseGuard(QtCore.QObject):
             WAITING_CHANGES_CLOSE_GUARD_BUTTON_CANCEL,
             QtWidgets.QMessageBox.ButtonRole.RejectRole,
         )
-        anyway = box.addButton(
-            anyway_label, QtWidgets.QMessageBox.ButtonRole.DestructiveRole
+        box.addButton(anyway_label, QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(
+            box.addButton(
+                WAITING_CHANGES_CLOSE_GUARD_BUTTON_RELOAD,
+                QtWidgets.QMessageBox.ButtonRole.AcceptRole,
+            )
+            if offer_reload
+            else cancel
         )
-        box.setDefaultButton(cancel)
         box.setEscapeButton(cancel)
         try:
             box.exec()
-            return box.clickedButton() is anyway
+            clicked = box.clickedButton()
+            return clicked.text() if clicked is not None else ""
         finally:
             delete_later_if_valid(box)
 
@@ -390,9 +449,12 @@ class WaitingChangesCloseGuard(QtCore.QObject):
     def _reload(self) -> bool:
         started = False
         for database_id in self._databases_to_reload():
-            self._deferred_persistence.hold_file(database_id)
-            started = self._collaboration.request_reload(database_id) or started
+            started = self._reload_database(database_id) or started
         return started
+
+    def _reload_database(self, database_id: str) -> bool:
+        self._deferred_persistence.hold_file(database_id)
+        return self._collaboration.request_reload(database_id)
 
     def _answered(self, *, close_anyway: bool, reload: bool) -> None:
         box = self._box

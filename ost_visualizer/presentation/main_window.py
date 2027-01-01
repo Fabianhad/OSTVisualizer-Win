@@ -220,6 +220,21 @@ def _log_closing_without_settings() -> None:
     )
 
 
+def _import_result_log(result: ProjectFileImportBatchResult) -> str:
+    lines = [
+        f"{item.source_path}: {item.outcome_status.value}"
+        if item.outcome_status is not None
+        else f"{item.source_path}: {'imported' if item.success else 'failed'}"
+        for item in result.results
+    ]
+    lines.extend(f"{item.value}: {item.reason}" for item in result.rejected)
+    return "Project file import: " + "; ".join(lines)
+
+
+def _log_import_error(message: str, error: BaseException) -> None:
+    logger.error("%s: %s", message, type(error).__name__)
+
+
 class MainWindow(QtWidgets.QMainWindow):
     update_dialog_requested = Signal(object)
     MAIN_TOOLBAR_KEY = "main_toolbar"
@@ -542,6 +557,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.handlers.ui_event.set_bid_layers_sidebar(components.bid_layers_sidebar)
         self.handlers.ui_event.set_undo_service(components.undo_service)
         self._undo_service = components.undo_service
+        for manager in (self._annotation_view_manager, self._view_window_manager):
+            manager.set_main_undo_service(self._undo_service)
 
     def _install_central_widget(self, components) -> None:
         container = QtWidgets.QWidget()
@@ -1161,15 +1178,15 @@ class MainWindow(QtWidgets.QMainWindow):
         finally:
             try:
                 progress.cleanup()
-            except Exception:
-                logger.exception("Failed to clean up the import progress window")
+            except Exception as error:
+                _log_import_error(
+                    "Failed to clean up the import progress window", error
+                )
             delete_later_if_valid(progress)
         if not isinstance(result, ProjectFileImportBatchResult):
             if worker_error is not None:
-                logger.error(
-                    "Startup project file import worker raised: %s",
-                    worker_error,
-                    exc_info=worker_error,
+                _log_import_error(
+                    "Startup project file import worker raised", worker_error
                 )
             return self._project_file_import_progress_failure(args, target)
         return result
@@ -1205,8 +1222,8 @@ class MainWindow(QtWidgets.QMainWindow):
         result = self._with_the_history_cleared_after_an_uncertain_import(result)
         try:
             return self._import_project_files_from_args.refresh_import_result(result)
-        except Exception:
-            logger.exception("Error refreshing after project file import")
+        except Exception as error:
+            _log_import_error("Error refreshing after project file import", error)
         return replace(
             result,
             results=[
@@ -1231,9 +1248,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if all(item.outcome_status != unknown for item in result.results):
             return result
         message = clear_history_after_uncertain_save(
-            result.target_db_path,
-            data_service=self._project_data_service,
-            undo_service=self._undo_service,
+            result.target_db_path, self._undo_service
         )
         return replace(
             result,
@@ -1326,9 +1341,21 @@ class MainWindow(QtWidgets.QMainWindow):
             for item in result.results
         )
         if projection_recovery or (result.failed and result.succeeded):
-            show_warning(self, MAIN_WINDOW_TITLE_IMPORT_COMPLETE, details)
+            show_warning(
+                self,
+                MAIN_WINDOW_TITLE_IMPORT_COMPLETE,
+                details,
+                context=_import_result_log(result),
+                context_only=True,
+            )
         elif result.failed:
-            show_error(self, MAIN_WINDOW_TITLE_IMPORT_ERROR, details)
+            show_error(
+                self,
+                MAIN_WINDOW_TITLE_IMPORT_ERROR,
+                details,
+                context=_import_result_log(result),
+                context_only=True,
+            )
         else:
             show_info(self, MAIN_WINDOW_TITLE_IMPORT_COMPLETE, details)
 

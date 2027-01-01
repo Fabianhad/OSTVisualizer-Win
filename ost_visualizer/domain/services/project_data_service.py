@@ -1,4 +1,5 @@
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 
@@ -81,6 +82,15 @@ def _converted_or_none(convert: Callable[[object], object], value: object):
     return None if value is None else convert(value)
 
 
+def _listed_names(file_entry: HierarchyFileEntry) -> Iterator[tuple[str, bool, str]]:
+    for bid in file_entry.orphan_bids:
+        yield bid.uid, False, bid.name
+    for uid, project in file_entry.bid_projects.items():
+        yield uid, True, project.name
+        for bid in project.bids:
+            yield bid.uid, False, bid.name
+
+
 class ProjectDataService:
     def __init__(self, model: OstAggregate):
         self.model = model
@@ -96,6 +106,8 @@ class ProjectDataService:
         ] = {}
         self._settings_defaults_by_database: dict[str, dict] = {}
         self._transient_takeoffs: dict[str, Takeoff] = {}
+        self._held_names: dict[tuple[str, str, bool], str | None] | None = None
+        self._held_files: list[HierarchyFileEntry] = []
 
     def reset(self) -> None:
         self.model.clear_bid()
@@ -1328,6 +1340,87 @@ class ProjectDataService:
             file_entry.file_path == file_path and project_uid in file_entry.bid_projects
             for file_entry in hierarchy.loaded_files
         )
+
+    def find_settled_bid_guid(self, bid_ref: BidRef) -> str | None:
+        """The listed GUID, or None while a save of the replaced open bid is refused."""
+        if bid_ref == self.model.current_bid_ref and self.is_open_bid_replaced():
+            return None
+        bid_info = self.model.find_bid_info(bid_ref)
+        return None if bid_info is None else bid_info.guid
+
+    def is_open_bid_replaced(self) -> bool:
+        return self.model.replaced_bid_name is not None
+
+    def forget_replaced_bid(self) -> None:
+        self.model.replaced_bid_name = None
+
+    @contextmanager
+    def listed_names_held(self) -> Iterator[None]:
+        """Keep the names of the click for a command that can read the list again."""
+        if self._held_names is not None:
+            yield
+            return
+        self._held_names = {
+            (normalize_path(file_entry.file_path), str(uid), is_project): name
+            for file_entry in self.model.get_hierarchy_data().loaded_files
+            for uid, is_project, name in _listed_names(file_entry)
+        }
+        self._held_files = self.model.get_hierarchy_data().loaded_files
+        try:
+            yield
+        finally:
+            self._held_names = None
+            self._held_files = []
+
+    def hold_own_copy(self, file_path: str, bid_uid: str) -> None:
+        """The number of an own copy can still show a deleted bid in the list."""
+        if self._held_names is not None:
+            self._held_names[normalize_path(file_path), bid_uid, False] = None
+
+    def find_listed_file(self, file_path: str) -> HierarchyFileEntry | None:
+        """The file as it was read before the command that runs now."""
+        return self._file_entry(
+            self._held_files or self.model.get_hierarchy_data().loaded_files, file_path
+        )
+
+    @staticmethod
+    def _file_entry(
+        file_entries: list[HierarchyFileEntry], file_path: str
+    ) -> HierarchyFileEntry | None:
+        for file_entry in file_entries:
+            if normalize_path(file_entry.file_path) == normalize_path(file_path):
+                return file_entry
+        return None
+
+    def find_listed_name(
+        self, file_path: str, uid: str, *, is_project: bool = False
+    ) -> str | None:
+        open_ref = self.model.current_bid_ref
+        if (
+            self.model.replaced_bid_name is not None
+            and not is_project
+            and open_ref is not None
+            and open_ref.bid_uid == uid
+            and normalize_path(open_ref.file_path) == normalize_path(file_path)
+        ):
+            return self.model.replaced_bid_name
+        held_names = self._held_names or {}
+        key = normalize_path(file_path), str(uid), is_project
+        if key in held_names:
+            return held_names[key]
+        file_entry = self._file_entry(
+            self.model.get_hierarchy_data().loaded_files, file_path
+        )
+        if file_entry is None:
+            return None
+        entry = (
+            file_entry.bid_projects.get(uid)
+            if is_project
+            else self.model.get_hierarchy_data().find_bid_info_for_file(
+                uid, file_entry.file_path
+            )
+        )
+        return None if entry is None else entry.name
 
     def get_project_bid_uids(
         self, file_path: str, project_uids: Iterable[str]

@@ -1,7 +1,9 @@
 from collections.abc import Callable
+from dataclasses import replace
 
 from ...application.dtos.annotation_creation_factory import AnnotationCreationFactory
 from ...application.dtos.collaboration_dtos import (
+    AuthoritativeMutationResult,
     MutationExecutionResult,
     MutationOutcomeStatus,
     PlanItemsPastePayload,
@@ -22,11 +24,20 @@ from ...domain.entities.annotation import (
     BidAnnotation,
 )
 from ...domain.entities.identity_refs import BidRef
+from ...domain.entities.layer import ANNOTATION_LAYER_NAME
 from ...domain.entities.named_view import normalize_named_view_position
 from ..errors import (
     annotation_insert_returned_identities_for_requested,
     annotation_restore_did_not_return,
     copied_annotation_sources_and_specs,
+)
+from ..texts import (
+    ANNOTATION_WRITE_COORDINATOR_MESSAGE_ANNOTATIONS_WERE_PUT_ON_THE_LAYER,
+    ANNOTATION_WRITE_COORDINATOR_MESSAGE_ANNOTATIONS_WERE_RESTORED_WITHOUT_A_LAYER,
+    ANNOTATION_WRITE_COORDINATOR_MESSAGE_ONE_ANNOTATION_WAS_PUT_ON_THE_LAYER,
+    ANNOTATION_WRITE_COORDINATOR_MESSAGE_ONE_ANNOTATION_WAS_RESTORED_WITHOUT_A_LAYER,
+    ANNOTATION_WRITE_COORDINATOR_MESSAGE_ONE_PERCENT_ENTRY_WAS_NOT_RESTORED,
+    ANNOTATION_WRITE_COORDINATOR_MESSAGE_PERCENT_ENTRIES_WERE_NOT_RESTORED,
 )
 from ..utils.plan_edit_saves import PlanItem, no_plan_items, plan_items
 from .annotation_history import (
@@ -237,7 +248,6 @@ class AnnotationWriteCoordinator:
         if not saved_annotations:
             return []
         specs = self.annotation_specs_from_saved(saved_annotations)
-        self.apply_default_annotation_layer(bid_ref, specs)
         payload = PlanItemsPastePayload(
             source_bid_uid=bid_ref.bid_uid,
             destination_bid_uid=bid_ref.bid_uid,
@@ -265,11 +275,70 @@ class AnnotationWriteCoordinator:
                 if item.is_namedview
             },
         )
+        specs = self.annotation_specs_with_stored_layers(
+            payload, result.authoritative_result
+        )
         self.project_inserted_annotations(uids, specs, ref_remap=remap)
+        self.tell_restore_changes(result.authoritative_result)
         return [
-            self.annotation_with_uid(item, uid, ref_remap=remap)
-            for item, uid in zip(saved_annotations, uids, strict=False)
+            self.annotation_with_uid(
+                replace(item, **self._shown_layer(spec)), uid, ref_remap=remap
+            )
+            for item, spec, uid in zip(saved_annotations, specs, uids, strict=False)
         ]
+
+    @staticmethod
+    def annotation_specs_with_stored_layers(
+        payload: PlanItemsPastePayload, result: AuthoritativeMutationResult
+    ) -> list[InsertAnnotationSpec]:
+        layers = dict(result.replaced_annotation_layers)
+        return [
+            replace(spec, layer_uid=layers.get(source_uid, spec.layer_uid))
+            for source_uid, spec in zip(
+                payload.annotation_source_uids, payload.annotation_specs, strict=True
+            )
+        ]
+
+    def _shown_layer(self, spec: InsertAnnotationSpec) -> dict[str, object]:
+        if spec.is_restored and not spec.layer_uid:
+            return {
+                "layer_uid": self._data_svc.get_annotation_layer_uid() or "",
+                "stored_without_layer": True,
+            }
+        return {"layer_uid": str(spec.layer_uid or ""), "stored_without_layer": False}
+
+    def tell_restore_changes(self, result: AuthoritativeMutationResult) -> None:
+        messages = []
+        if result.percents_left_out:
+            messages.append(
+                ANNOTATION_WRITE_COORDINATOR_MESSAGE_ONE_PERCENT_ENTRY_WAS_NOT_RESTORED
+                if result.percents_left_out == 1
+                else ANNOTATION_WRITE_COORDINATOR_MESSAGE_PERCENT_ENTRIES_WERE_NOT_RESTORED.format(
+                    entry_count=result.percents_left_out
+                )
+            )
+        layer_uids = [uid for _source, uid in result.replaced_annotation_layers]
+        if layer_uids:
+            one, several = (
+                (
+                    ANNOTATION_WRITE_COORDINATOR_MESSAGE_ONE_ANNOTATION_WAS_PUT_ON_THE_LAYER,
+                    ANNOTATION_WRITE_COORDINATOR_MESSAGE_ANNOTATIONS_WERE_PUT_ON_THE_LAYER,
+                )
+                if layer_uids[0]
+                else (
+                    ANNOTATION_WRITE_COORDINATOR_MESSAGE_ONE_ANNOTATION_WAS_RESTORED_WITHOUT_A_LAYER,
+                    ANNOTATION_WRITE_COORDINATOR_MESSAGE_ANNOTATIONS_WERE_RESTORED_WITHOUT_A_LAYER,
+                )
+            )
+            text = one if len(layer_uids) == 1 else several
+            messages.append(
+                text.format(
+                    annotation_count=len(layer_uids),
+                    layer_name=ANNOTATION_LAYER_NAME.capitalize(),
+                )
+            )
+        if messages:
+            self._event_bus.publish(AppEvents.STATUS_NOTICE, message=" ".join(messages))
 
     @staticmethod
     def _require_complete_identity_batch(
@@ -399,7 +468,6 @@ class AnnotationWriteCoordinator:
                     uid=str(uid),
                     annotation_type=str(spec.annotation_type),
                     page_uid=str(spec.page_uid),
-                    layer_uid=str(spec.layer_uid or ""),
                     position=position,
                     color=str(spec.color),
                     width=float(spec.width or 0.0),
@@ -411,6 +479,7 @@ class AnnotationWriteCoordinator:
                         else dict(spec.properties)
                     ),
                     visible=True,
+                    **self._shown_layer(spec),
                 )
             )
         self._data_svc.add_annotations(annotations)
@@ -451,7 +520,9 @@ class AnnotationWriteCoordinator:
                 color=annotation.color,
                 width=annotation.width,
                 properties=dict(annotation.properties),
-                layer_uid=annotation.layer_uid,
+                layer_uid=(
+                    "" if annotation.stored_without_layer else annotation.layer_uid
+                ),
                 is_restored=True,
             )
             for annotation in annotations
@@ -473,6 +544,7 @@ class AnnotationWriteCoordinator:
             width=annotation.width,
             properties=ref_remap.remap_annotation_properties(annotation.properties),
             visible=annotation.visible,
+            stored_without_layer=annotation.stored_without_layer,
         )
 
     @staticmethod

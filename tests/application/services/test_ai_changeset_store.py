@@ -851,6 +851,17 @@ class StateMachineTests(StoreTestCase):
 
                 self.assert_refused(state, approve)
 
+    def test_a_failed_changeset_keeps_the_code_of_its_failure(self):
+        uid = self.add().uid
+        self.proposals.request_apply(uid)
+        self.store.approve(uid)
+        self.store.mark_failed(uid, "condition_folders_unreadable")
+        failed = self.proposals.get(uid)
+        self.assertEqual(
+            (failed.status, failed.failure_code),
+            (STATUS_FAILED, "condition_folders_unreadable"),
+        )
+
     def test_completion_marks_are_only_accepted_in_their_own_state(self):
         def mark_failed(uid):
             return self.store.mark_failed(uid)

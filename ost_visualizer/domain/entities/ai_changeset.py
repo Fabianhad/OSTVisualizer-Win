@@ -520,6 +520,7 @@ class AiChangeset:
     summary: str = ""
     revision: int = 0
     drawing_replaced: bool = False
+    failure_code: str = ""
 
     @property
     def expires_at(self) -> float:

@@ -641,6 +641,7 @@ class ChangesetEntityTests(unittest.TestCase):
         changeset = AiChangeset("u1", "db", "b1", "key", KIND_ELEMENTS, 0.0)
         self.assertEqual(changeset.summary, "")
         self.assertIs(changeset.drawing_replaced, False)
+        self.assertEqual(changeset.failure_code, "")
 
     def test_only_undecided_changesets_are_open(self):
         for status in ALL_CHANGESET_STATUSES:

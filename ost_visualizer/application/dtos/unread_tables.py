@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ...shared.texts import (
-    OST_EXPORTER_LABEL_OTHER_RECORDS,
     UNREAD_TABLES_LABEL_ACCESS_LEVELS,
     UNREAD_TABLES_LABEL_ANNOTATIONS,
     UNREAD_TABLES_LABEL_AREAS,
@@ -26,6 +25,7 @@ from ...shared.texts import (
     UNREAD_TABLES_LABEL_MARKED_PAGES,
     UNREAD_TABLES_LABEL_NAMED_VIEWS,
     UNREAD_TABLES_LABEL_NOTES,
+    UNREAD_TABLES_LABEL_OTHER_RECORDS,
     UNREAD_TABLES_LABEL_PAGE_FOLDERS,
     UNREAD_TABLES_LABEL_PAGE_SETTINGS,
     UNREAD_TABLES_LABEL_PAGES,
@@ -128,8 +128,11 @@ class UnreadTableError(Exception):
 
 def _kinds(tables: Collection[str]) -> str:
     named = [kind for table, kind in _UNREAD_KINDS.items() if table in tables]
-    if not _UNREAD_KINDS.keys() >= set(tables):
-        named.append(OST_EXPORTER_LABEL_OTHER_RECORDS)
+    unnamed = sorted(set(tables) - _UNREAD_KINDS.keys())
+    if unnamed:
+        named.append(
+            UNREAD_TABLES_LABEL_OTHER_RECORDS.format(tables=", ".join(unnamed))
+        )
     return ", ".join(dict.fromkeys(named))
 
 

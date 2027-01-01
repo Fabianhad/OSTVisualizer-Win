@@ -143,6 +143,7 @@ USER_EXCEPTION_TYPES = frozenset(
 )
 RESULT_MESSAGE_KEYWORDS = frozenset({"message", "error", "user_message", "reason"})
 DATA_ARGUMENT_SETTERS = frozenset({"addItem", "insertItem", "setItemText", "addRow"})
+INDEXED_ITEM_SETTERS = frozenset({"insertItem", "setItemText"})
 TEXT_ARGUMENT_POSITIONS = {
     "context_command_state": (2,),
     "ApplyOutcome": (2,),
@@ -458,10 +459,12 @@ def _direct_sink_arguments(call, constructors=WIDGET_CONSTRUCTORS):
         return [arg for index, arg in enumerate(call.args) if index in (1, 2)]
     if name in constructors or name in UI_SETTERS:
         arguments = list(call.args)
+        if name in INDEXED_ITEM_SETTERS:
+            arguments = arguments[1:]
         if name in DATA_ARGUMENT_SETTERS:
             arguments = (
                 arguments[1:2]
-                if arguments and _is_icon(arguments[0])
+                if len(arguments) > 1 and _is_icon(arguments[0])
                 else arguments[:1]
             )
         return arguments + [
@@ -1124,7 +1127,7 @@ LOWER_RESULT_KEYWORDS = frozenset(
     {"user_message", "message", "error", "error_message", "reason", "detail"}
 )
 _CODE_TOKEN = re.compile(
-    r"\b[a-z]+_[a-z_]+\b|\b[a-z]+[A-Z]\w*\b|[=<>]{1,2}|\(\)|::|\w+\.\w+\(|\{\}\."
+    r"\b[a-z]+_[a-z_]+\b|\b[a-z]+[A-Z]\w*\b|[=<>]{1,2}|\(\)|::|\w+\.\w+\("
 )
 
 

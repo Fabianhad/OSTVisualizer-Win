@@ -34,6 +34,7 @@ from ..texts import (
     EMPLOYEE_DETAIL_DIALOG_MESSAGE_EMPLOYEE_NUMBER_IS_REQUIRED,
     EMPLOYEE_DETAIL_DIALOG_MESSAGE_FIRST_NAME_IS_REQUIRED,
     EMPLOYEE_DETAIL_DIALOG_MESSAGE_LAST_NAME_IS_REQUIRED,
+    EMPLOYEE_DETAIL_DIALOG_MESSAGE_THE_CHOSEN_CLASS_NO_LONGER_EXISTS,
     EMPLOYEE_DETAIL_DIALOG_TITLE_EMPLOYEE_DETAIL,
 )
 from ..utils.button_policy import apply_no_highlight_button_policy
@@ -83,6 +84,7 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         self._interactive = True
         self._current_index = current_index
         self._pay_class_usage_fn = pay_class_usage_fn
+        self._reload_pay_classes_fn = None
         self._pay_classes_save_fn = pay_classes_save_fn
         self._pay_classes_save_async_fn = pay_classes_save_async_fn
         self._workspace_state_model = workspace_state_model
@@ -261,10 +263,17 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         pay_draft = pay_text != self.combo_pay_class.itemText(
             self.combo_pay_class.currentIndex()
         )
+        chosen_uid = str(self.combo_pay_class.currentData() or "")
+        if (
+            chosen_uid
+            and pay_classes is not None
+            and chosen_uid not in {str(pc.uid) for pc in pay_classes}
+        ):
+            chosen_uid = current.pay_class_uid
         current = replace(
             current,
             **{name: widget.text() for name, widget in widgets.items()},
-            pay_class_uid=str(self.combo_pay_class.currentData() or ""),
+            pay_class_uid=chosen_uid,
         )
         merged = []
         for record in self._employees:
@@ -303,7 +312,7 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
     def refresh_pay_classes(self, pay_classes) -> None:
         if self._active_payroll_dialog is not None:
             self._active_payroll_dialog.refresh_pay_classes(pay_classes)
-        current_uid = self.combo_pay_class.currentData()
+        current_uid = str(self.combo_pay_class.currentData() or "")
         text = self.combo_pay_class.currentText()
         draft = (
             text
@@ -320,11 +329,38 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         valid_uids = {str(pc.uid) for pc in records}
         for employee in self._employees:
             if employee.pay_class_uid and str(employee.pay_class_uid) not in valid_uids:
-                employee.pay_class_uid = ""
+                stored = self._employee_baselines.get(str(employee.uid))
+                stored_uid = str(stored.pay_class_uid) if stored else ""
+                employee.pay_class_uid = stored_uid if stored_uid in valid_uids else ""
+        choice_gone = bool(current_uid) and current_uid not in valid_uids
+        if choice_gone:
+            current_uid = self._employees[self._current_index].pay_class_uid
         self._populate_pay_class_combo()
-        self._select_pay_class_by_uid(str(current_uid or ""))
+        self._select_pay_class_by_uid(current_uid)
         if draft is not None:
             self.combo_pay_class.setEditText(draft)
+        elif choice_gone:
+            QtCore.QTimer.singleShot(0, self, self._tell_choice_gone)
+
+    def _tell_choice_gone(self) -> None:
+        if not self._closed:
+            show_warning(
+                QtWidgets.QApplication.activeModalWidget() or self,
+                EMPLOYEE_DETAIL_DIALOG_TITLE_EMPLOYEE_DETAIL,
+                EMPLOYEE_DETAIL_DIALOG_MESSAGE_THE_CHOSEN_CLASS_NO_LONGER_EXISTS,
+            )
+
+    def set_pay_class_reader(self, reload_pay_classes_fn) -> None:
+        self._reload_pay_classes_fn = reload_pay_classes_fn
+
+    def _read_pay_classes_again(self) -> bool:
+        if self._reload_pay_classes_fn is None:
+            return True
+        pay_classes = self._reload_pay_classes_fn()
+        if pay_classes is None:
+            return False
+        self.refresh_pay_classes(pay_classes)
+        return True
 
     def _populate_pay_class_combo(self) -> None:
         self.combo_pay_class.blockSignals(True)
@@ -415,6 +451,10 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         pay_class_text = self.combo_pay_class.currentText().strip()
         try:
             pay_class_uid = self._selected_pay_class_uid()
+            if pay_class_text and not pay_class_uid:
+                if not self._read_pay_classes_again():
+                    return False
+                pay_class_uid = self._selected_pay_class_uid()
         except AmbiguousComboIdentityError as exc:
             show_warning(
                 self,
@@ -466,6 +506,8 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         return list(self._pay_classes)
 
     def _open_payroll_class_dialog(self, initial_name: str | None = None) -> None:
+        if not initial_name and not self._read_pay_classes_again():
+            return
         employee_uid = self.get_current_uid()
         current_text = self.combo_pay_class.currentText()
         try:
@@ -500,6 +542,7 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
                 or not isValid(dialog)
             ):
                 return
+            shown_uid = str(self.combo_pay_class.currentData() or "")
             accepted = result == QtWidgets.QDialog.DialogCode.Accepted
             if accepted or not dialog.was_cancelled:
                 res = dialog.get_result()
@@ -516,7 +559,11 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
                     if str(pc.uid) not in dialog.persisted_deleted_uids
                 ]
                 self._populate_pay_class_combo()
-                self._select_pay_class_by_uid(current_uid)
+                self._select_pay_class_by_uid(
+                    current_uid
+                    if any(str(pc.uid) == current_uid for pc in self._pay_classes)
+                    else shown_uid
+                )
                 if not current_uid:
                     self.combo_pay_class.setEditText(current_text)
         finally:
@@ -561,6 +608,7 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         self._closed = True
         self.icon_provider = None
         self._pay_class_usage_fn = None
+        self._reload_pay_classes_fn = None
         self._pay_classes_save_fn = None
         self._pay_classes_save_async_fn = None
         self._active_payroll_dialog = None

@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 class RemovedTakeoffRows:
     percents: tuple[dict[str, object], ...] = ()
     references: tuple[tuple[str, str, str], ...] = ()
+    guids: tuple[tuple[str, str | None], ...] = ()
 
     def __bool__(self) -> bool:
         return bool(self.percents or self.references)
@@ -19,6 +20,7 @@ class RemovedTakeoffRows:
         return {
             "percents": [dict(row) for row in self.percents],
             "references": [list(reference) for reference in self.references],
+            "guids": [list(guid) for guid in self.guids],
         }
 
     @classmethod
@@ -29,5 +31,9 @@ class RemovedTakeoffRows:
             tuple(
                 (str(owner), str(column), str(target))
                 for owner, column, target in stored.get("references", ())
+            ),
+            tuple(
+                (str(uid), None if guid is None else str(guid))
+                for uid, guid in stored.get("guids", ())
             ),
         )

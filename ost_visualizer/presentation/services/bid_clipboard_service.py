@@ -9,6 +9,7 @@ class BidClipboardService:
         self._bid_refs: list[BidRef] = []
         self._cut: bool = False
         self._ownership_revision: int = 0
+        self._copied: dict[tuple[str, str], tuple[str, str]] = {}
 
     def copy(self, bid_refs: list[BidRef]) -> None:
         self._set_refs(bid_refs, cut=False)
@@ -31,22 +32,22 @@ class BidClipboardService:
         return True
 
     def reconcile(self, hierarchy: HierarchyData) -> bool:
-        valid_bid_keys = set()
+        listed: dict[tuple[str, str], tuple[str, str]] = {}
         for file_entry in hierarchy.loaded_files:
             normalized_path = normalize_path(file_entry.file_path)
-            valid_bid_keys.update(
-                (normalized_path, bid.uid) for bid in file_entry.orphan_bids
+            listed.update(
+                ((normalized_path, bid.uid), (bid.guid, bid.name))
+                for bid in file_entry.orphan_bids
             )
             for project_uid, project in file_entry.bid_projects.items():
                 if str(project_uid) == DELETED_BIDS_PROJECT_UID:
                     continue
-                valid_bid_keys.update(
-                    (normalized_path, bid.uid) for bid in project.bids
+                listed.update(
+                    ((normalized_path, bid.uid), (bid.guid, bid.name))
+                    for bid in project.bids
                 )
         retained_refs = [
-            ref
-            for ref in self._bid_refs
-            if (normalize_path(ref.file_path), ref.bid_uid) in valid_bid_keys
+            ref for ref in self._bid_refs if self._is_still_listed(ref, listed)
         ]
         if retained_refs == self._bid_refs:
             return False
@@ -54,6 +55,18 @@ class BidClipboardService:
         if not retained_refs:
             self._cut = False
         return True
+
+    def _is_still_listed(
+        self, ref: BidRef, listed: dict[tuple[str, str], tuple[str, str]]
+    ) -> bool:
+        key = (normalize_path(ref.file_path), ref.bid_uid)
+        if key not in listed:
+            return False
+        copied_guid, copied_name = self._copied.setdefault(key, listed[key])
+        guid, name = listed[key]
+        if guid and copied_guid:
+            return guid == copied_guid
+        return name == copied_name
 
     def has_content(self) -> bool:
         return bool(self._bid_refs)
@@ -93,6 +106,7 @@ class BidClipboardService:
 
     def _set_refs(self, bid_refs: list[BidRef], cut: bool) -> None:
         self._bid_refs = list(bid_refs)
+        self._copied = {}
         self._cut = bool(cut and self._bid_refs)
         self._ownership_revision += 1
 

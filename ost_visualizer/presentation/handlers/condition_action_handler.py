@@ -26,6 +26,8 @@ from ...application.dtos.update_condition_dto import (
     UpdateConditionDto,
     UpdateConditionResultDto,
 )
+from ...application.events.app_events import AppEvents
+from ...domain.entities.bid import Bid
 from ...domain.entities.condition import Condition
 from ...domain.entities.layer import (
     BidLayer,
@@ -110,7 +112,9 @@ from ..texts import (
     LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
     LAYERS_DIALOG_TITLE_LAYERS,
     UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING,
 )
+from ..utils.changed_name import shown_name, with_shown_names
 from ..utils.lock_refusal import (
     notify_values_may_be_stale,
     publish_lost_edit,
@@ -128,7 +132,11 @@ from ..utils.messagebox import (
 from ..utils.ost_blocking import exec_with_ost_blocking
 from ..utils.plan_edit_preparation import PlanEditPreparation
 from ..utils.qt_lifecycle import delete_later_if_valid
-from ..utils.saved_entry_list import SavedEntryList, created_condition_types
+from ..utils.saved_entry_list import (
+    SavedEntryList,
+    created_condition_types,
+    nothing_to_note,
+)
 from ..utils.uncertain_save import raise_uncertain_save, save_or_reload
 
 logger = logging.getLogger(__name__)
@@ -150,6 +158,20 @@ def blocked_condition_type_delete_uids(
 
 def _always_current() -> bool:
     return True
+
+
+def _owned_values(owner):
+    if isinstance(owner, Bid):
+        return replace(
+            owner,
+            page_count=0,
+            condition_count=0,
+            folders={},
+            pages_without_folder=[],
+        )
+    if isinstance(owner, Condition):
+        return replace(owner, layer_visible=True)
+    return owner
 
 
 @dataclass
@@ -447,7 +469,7 @@ class ConditionActionHandler:
 
         def insert_layer(name, after_sequence):
             layer_uid = self._insert_layer_from_dialog(
-                bid_ref, write_service, name, after_sequence
+                bid_ref, write_service, name, after_sequence, shown_layers.note_told
             )
             if layer_uid:
                 saved = BidLayer(
@@ -468,6 +490,7 @@ class ConditionActionHandler:
 
         callbacks = {
             "layer_reload_fn": shown_layers.read,
+            "layer_list_closed_fn": shown_layers.note_closed,
             "stored_layer_name_fn": self._project_data.get_stored_layer_name,
             "layer_used_uids_fn": (
                 self._project_data.get_layer_uids_in_use
@@ -486,7 +509,10 @@ class ConditionActionHandler:
             "layer_update_name_fn": lambda layer_uid, name: self._save_for_dialog(
                 bid_ref,
                 lambda: write_service.update_layer_name_result(
-                    bid_ref.file_path, layer_uid, name
+                    bid_ref.file_path,
+                    layer_uid,
+                    name,
+                    shown_name(shown_layers.entries, layer_uid),
                 ),
             ),
             "layer_move_fn": lambda layer_uid, neighbor_uid: self._save_for_dialog(
@@ -590,7 +616,12 @@ class ConditionActionHandler:
         )
 
     def _insert_layer_from_dialog(
-        self, bid_ref, write_service, name: str, after_sequence: int
+        self,
+        bid_ref,
+        write_service,
+        name: str,
+        after_sequence: int,
+        note_told: Callable[[], None],
     ) -> str | None:
         result = self._save_for_dialog(
             bid_ref,
@@ -601,6 +632,7 @@ class ConditionActionHandler:
         if not result.write_success or not result.value:
             return None
         if result.refresh_failed:
+            note_told()
             self._warn_list_unread(
                 CONDITION_ACTION_HANDLER_TITLE_REFRESH_ERROR,
                 CONDITION_ACTION_HANDLER_MESSAGE_THE_LAYER_WAS_CREATED_BUT_THE,
@@ -614,7 +646,13 @@ class ConditionActionHandler:
         sidebar = self._coordinator.conditions_sidebar
         show_warning(sidebar.window() if sidebar else None, title, message)
 
-    def _save_condition_types_from_dialog(self, bid_ref, write_service, changes):
+    def _save_condition_types_from_dialog(
+        self,
+        bid_ref,
+        write_service,
+        changes,
+        note_told: Callable[[], None] = nothing_to_note,
+    ):
         if not self._flush_deferred_for_bid(bid_ref):
             return None
         result = self._save_for_dialog(
@@ -626,11 +664,13 @@ class ConditionActionHandler:
         if not result.write_success:
             return None
         if result.refresh_failed:
-            self._warn_condition_type_refresh_failed(
-                CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_TYPE_WAS_CREATED_BUT_THE
-                if changes.get("new")
-                else CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED
+            message = (
+                CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED
             )
+            if changes.get("new"):
+                message = CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_TYPE_WAS_CREATED_BUT_THE
+                note_told()
+            self._warn_condition_type_refresh_failed(message)
         return result.value
 
     def _save_condition_types_async_from_dialog(
@@ -744,7 +784,10 @@ class ConditionActionHandler:
 
         def save_condition_types(changes):
             created_uids = self._save_condition_types_from_dialog(
-                bid_ref, write_service, changes
+                bid_ref,
+                write_service,
+                with_shown_names(changes, shown_types.entries),
+                shown_types.note_told,
             )
             created = created_condition_types(changes, created_uids or {})
             if created:
@@ -781,9 +824,59 @@ class ConditionActionHandler:
                 else None
             ),
             "condition_type_reload_fn": shown_types.read,
+            "condition_type_list_closed_fn": shown_types.note_closed,
             "condition_type_blocked_delete_uids_fn": blocked_condition_type_delete_uids,
             "condition_type_delete_fn": delete_condition_types,
         }
+
+    def _callbacks_that_follow_a_creation(
+        self,
+        callbacks: dict,
+        is_current: Callable[[], bool],
+        follow_reload: Callable[[], None],
+    ) -> dict:
+        save_condition_types = callbacks["condition_type_save_fn"]
+        insert_layer = callbacks["layer_insert_fn"]
+
+        def create(save, *values):
+            was_current = is_current()
+            try:
+                return save(*values)
+            finally:
+                if was_current:
+                    follow_reload()
+
+        return {
+            **callbacks,
+            "condition_type_save_fn": lambda changes: (
+                create(save_condition_types, changes)
+                if changes["new"]
+                else save_condition_types(changes)
+            ),
+            "layer_insert_fn": lambda *values: create(insert_layer, *values),
+        }
+
+    def _follow_unchanged_reload(
+        self,
+        state: _ConditionCreateState | _ConditionEditState,
+        owners: dict | None,
+        values: dict | None,
+        current: dict,
+    ) -> None:
+        bid = self._project_data.get_bid(state.bid_ref)
+        if _owned_values(bid) != _owned_values(state.bid_owner):
+            return
+        owners = owners or {}
+        if any(
+            uid not in current
+            or _owned_values(current[uid]) != _owned_values(values[uid])
+            for uid in owners
+        ):
+            return
+        state.bid_owner = bid
+        for uid in owners:
+            owners[uid] = current[uid]
+            values[uid] = replace(current[uid])
 
     def on_create_requested(self, folder_uid: str = "") -> None:
         if not self._coordinator.ui_access_manager.is_allowed(Feature.EDIT_CONDITION):
@@ -846,6 +939,20 @@ class ConditionActionHandler:
             default_layer_uid=default_layer_uid,
         )
 
+        callbacks = self._callbacks_that_follow_a_creation(
+            {
+                **condition_type_callbacks,
+                **self._layer_dialog_callbacks(bid_ref, write_service),
+            },
+            lambda: self._create_owner_is_current(state),
+            lambda: self._follow_unchanged_reload(
+                state,
+                state.folder_owners,
+                state.folder_values,
+                self._project_data.get_bid_condition_folders(),
+            ),
+        )
+
         def save_new_condition(_cond_uid, dto):
             return self._save_new_condition(state, dto)
 
@@ -866,8 +973,7 @@ class ConditionActionHandler:
                 save_async_fn=(
                     save_new_condition_async if self._uses_sql_queue(bid_ref) else None
                 ),
-                **condition_type_callbacks,
-                **self._layer_dialog_callbacks(bid_ref, write_service),
+                **callbacks,
                 read_service=self._read_service,
             ),
             flags=EditConditionDialogFlags(
@@ -2017,13 +2123,21 @@ class ConditionActionHandler:
             bid_ref.file_path, folder_uid, new_name
         )
         if not result.write_success:
-            self._report_write_failure(
-                CONDITION_ACTION_HANDLER_TITLE_RENAME_CONDITION_FOLDER,
-                CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_RENAME_THE_CONDITION_FOLDER.format(
-                    db_locked_hint=DB_LOCKED_HINT
-                ),
-                f"Failed to rename condition folder {folder_uid}",
-            )
+            if result.failure_reason == "condition_folder_missing":
+                self._coordinator.event_bus.publish(
+                    AppEvents.STATUS_NOTICE,
+                    message=UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING,
+                    unsaved_change=True,
+                    repeated=True,
+                )
+            else:
+                self._report_write_failure(
+                    CONDITION_ACTION_HANDLER_TITLE_RENAME_CONDITION_FOLDER,
+                    CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_RENAME_THE_CONDITION_FOLDER.format(
+                        db_locked_hint=DB_LOCKED_HINT
+                    ),
+                    f"Failed to rename condition folder {folder_uid}",
+                )
             self._coordinator.refresh_conditions_ui()
         elif result.refresh_failed:
             self._warn_condition_refresh_failed(
@@ -2444,6 +2558,20 @@ class ConditionActionHandler:
         def has_takeoffs(cond_uid: str) -> bool:
             return cond_uid in cond_uids_with_takeoffs
 
+        callbacks = self._callbacks_that_follow_a_creation(
+            {
+                **condition_type_callbacks,
+                **self._layer_dialog_callbacks(bid_ref, request.write_service),
+            },
+            lambda: self._edit_dialog_owner_is_current(state),
+            lambda: self._follow_unchanged_reload(
+                state,
+                state.condition_owners,
+                state.condition_values,
+                self._project_data.get_bid_conditions(),
+            ),
+        )
+
         def save_condition(cond_uid, dto):
             return self._save_edited_condition(state, cond_uid, dto)
 
@@ -2462,8 +2590,7 @@ class ConditionActionHandler:
                 has_takeoffs_fn=has_takeoffs,
                 save_fn=save_condition,
                 save_async_fn=save_condition_async if uses_sql_queue else None,
-                **condition_type_callbacks,
-                **self._layer_dialog_callbacks(bid_ref, request.write_service),
+                **callbacks,
                 read_service=self._read_service,
             ),
             flags=EditConditionDialogFlags(
@@ -2511,7 +2638,10 @@ class ConditionActionHandler:
         condition_uid = str(condition_uid)
         if current.get(condition_uid) is None or any(
             current.get(uid) is None
-            or (uid != condition_uid and current.get(uid) != condition_values[uid])
+            or (
+                uid != condition_uid
+                and _owned_values(current[uid]) != _owned_values(condition_values[uid])
+            )
             for uid in condition_owners
         ):
             return False

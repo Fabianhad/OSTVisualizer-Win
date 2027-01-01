@@ -24,6 +24,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 )
 from ost_visualizer.application.interfaces.i_database_mutation_executor import (
     DatabaseCommitError,
+    ReplacedEntryError,
 )
 from ost_visualizer.presentation.managers import deferred_persistence_manager
 from ost_visualizer.presentation.managers.deferred_persistence_manager import (
@@ -795,6 +796,22 @@ class DeferredPersistenceManagerUncertainSaveTests(_DeferredPersistenceManagerFi
         self.assertIn("(HY000), so it may be stored", logs.output[0])
         self.assert_dropped(3)
         self.assertEqual(self.uncertain, ["a.mdb", "b.mdb"])
+
+    def test_only_the_refusal_that_is_told_counts_as_told(self):
+        uncertain, replaced = DatabaseCommitError("HY000"), ReplacedEntryError("gone")
+        for errors, refusals in (
+            ((uncertain, replaced), 0),
+            ((replaced, uncertain), 1),
+            ((replaced, replaced), 1),
+        ):
+            with self.subTest(errors=errors):
+                before = self.manager.replaced_refusals()
+                self.writes.side_effect = errors
+                self.edit("a.mdb", "p1")
+                self.edit("a.mdb", "p2")
+                self.assertIs(self.manager.flush_for_file("a.mdb"), True)
+                self.assertEqual(self.manager.replaced_refusals() - before, refusals)
+        self.assertEqual(self.uncertain, ["a.mdb"] * 3)
 
     def test_the_reload_of_the_answer_can_save_what_still_waits(self):
         self.edit("a.mdb", "p1")

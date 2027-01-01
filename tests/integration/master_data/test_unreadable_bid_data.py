@@ -508,8 +508,8 @@ class UnreadableLayersOfASqlBidTests(PanelsOfABidTestCase):
         )
         coordinator.handle_bid_selection = self.load_again
 
-    def load_again(self, bid_ref, force=False):
-        self.loads.append((bid_ref, force))
+    def load_again(self, bid_ref, force=False, *, keep_view=False):
+        self.loads.append((bid_ref, force, keep_view))
         self.assertTrue(self.loader.execute(bid_ref))
         self.coordinator._takeoff_workspace_bid_ref = None
         self.coordinator._sidebar.clear_sidebars()
@@ -531,7 +531,7 @@ class UnreadableLayersOfASqlBidTests(PanelsOfABidTestCase):
         self.assertEqual(self.reopen(self.layers), [])
         self.assert_layers_shown()
         self.assertEqual(self.reopen(self.layers), [])
-        self.assertEqual(self.loads, [(self.selected, True)] * 2)
+        self.assertEqual(self.loads, [(self.selected, True, True)] * 2)
 
     def test_the_panel_recovers_when_the_bid_changes(self):
         with self.layers_unreadable():

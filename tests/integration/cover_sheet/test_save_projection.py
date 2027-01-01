@@ -209,6 +209,10 @@ class SaveProjectionCoverSheetPathTests(unittest.TestCase):
         write_service.uses_sql_collaboration_mutations = lambda _database_id: False
         write_service._bid_write_guard = WriteGuard()
         write_service._save_cover_sheet = SaveCoverSheet()
+        write_service._project_data = SimpleNamespace(
+            find_listed_name=lambda *_args, **_kwargs: None,
+            find_listed_file=lambda _path: None,
+        )
         write_service._reload_database = lambda file_path: (
             calls.append(("reload", file_path)) or True
         )

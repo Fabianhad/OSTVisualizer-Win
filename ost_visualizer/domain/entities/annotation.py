@@ -124,6 +124,7 @@ class BidAnnotation:
     width: float = 1.0
     properties: dict[str, Any] = field(default_factory=dict)
     visible: bool = True
+    stored_without_layer: bool = False
 
     @property
     def is_interactive(self) -> bool:

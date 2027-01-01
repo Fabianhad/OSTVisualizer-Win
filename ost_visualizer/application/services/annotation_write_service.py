@@ -80,6 +80,7 @@ class AnnotationWriteService(DatabaseMutationWriteService):
             session_registry=dependencies.session_registry,
             concurrency_tokens=dependencies.concurrency_tokens,
             database_capability_service=dependencies.database_capability_service,
+            project_data=dependencies.project_data_service,
             logger=dependencies.logger,
         )
         self._bid_write_guard = dependencies.bid_write_guard
@@ -90,7 +91,6 @@ class AnnotationWriteService(DatabaseMutationWriteService):
         self._save_annotation_styles = use_cases.save_annotation_styles
         self._insert_annotations = use_cases.insert_annotations
         self._delete_annotations = use_cases.delete_annotations
-        self._project_data = dependencies.project_data_service
         self._stored_scales = stored_scales
 
     def _converted(self, convert: Callable[[], list]) -> list:

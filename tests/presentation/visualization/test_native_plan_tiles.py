@@ -14,11 +14,13 @@ from ost_visualizer.application.render_quality import (
     PlanTextureQuality,
 )
 from ost_visualizer.domain.services.plan_tile_pyramid import (
+    DEFAULT_MAX_TILES,
     TILE_PX,
     TILE_TEXTURE_PX,
     PlanPlane,
     PlanTileGrid,
     PlanTileKey,
+    texels_per_pixel,
 )
 from ost_visualizer.presentation.visualization.native_plan_tiles import (
     MAX_UPLOADS_PER_FRAME,
@@ -37,6 +39,7 @@ from ost_visualizer.presentation.visualization.utils.image_effects import (
     apply_page_image_effects,
 )
 from tests.presentation.visualization.native_plan_tiles_support import (
+    PAGE_W_PTS,
     PLANE_H,
     PLANE_W,
     FakeTileRenderer,
@@ -248,7 +251,7 @@ class NativePlanTileControllerTests(unittest.TestCase):
 
     def test_failed_tile_logs_once_keeps_the_parent_and_is_not_retried(self):
         harness = ControllerHarness()
-        harness.controller.set_plane(plane_data())
+        harness.controller.set_plane(plane_data(tile_spec("private/sheet.pdf")))
         harness.look(400.0)
         with self.assertLogs(
             "ost_visualizer.presentation.visualization.native_plan_tiles",
@@ -256,11 +259,19 @@ class NativePlanTileControllerTests(unittest.TestCase):
         ) as logs:
             failed = harness.finish_all(failed=True)
         self.assertEqual(len(logs.records), 1)
+        self.assertIn("sheet.pdf", logs.output[0])
+        self.assertNotIn("private", logs.output[0])
         harness.look(400.0)
         self.assertFalse(
             {job.key for job in failed} & {job.key for job in harness.worker.pending}
         )
         self.assertEqual(harness.renderer.uploads, [])
+
+    def test_the_memory_of_a_tile_covers_its_whole_mipmap_chain(self):
+        sides = [TILE_TEXTURE_PX]
+        while sides[-1] > 1:
+            sides.append(sides[-1] // 2)
+        self.assertEqual(TILE_GPU_BYTES, sum(4 * side * side for side in sides))
 
     def test_the_gpu_budget_is_never_exceeded(self):
         small = replace(QUALITY, tile_memory_budget_bytes=12 * TILE_GPU_BYTES)
@@ -438,6 +449,281 @@ class NativePlanTileControllerTests(unittest.TestCase):
         self.assertEqual(harness.renderer.tiles, {})
 
 
+class PlanTilePageChangeTests(unittest.TestCase):
+    def _loaded(self, data=None):
+        harness = ControllerHarness()
+        harness.controller.set_plane(data or plane_data())
+        harness.look(400.0)
+        harness.finish_all()
+        harness.drain()
+        return harness
+
+    def test_the_tiles_lie_at_the_height_of_the_page(self):
+        harness = self._loaded(replace(plane_data(), plane_z=120.0))
+        self.assertTrue(harness.renderer.tiles)
+        for _size, _width, _height, corners in harness.renderer.tiles.values():
+            self.assertEqual(corners[2::3], (120.0,) * 4)
+
+    def test_a_page_flipped_from_top_to_bottom_flips_its_tiles(self):
+        key = PlanTileKey(0, 0, 0)
+        for flip_v, first_corner_y in ((False, 0.0), (True, PLANE_H)):
+            with (
+                self.subTest(flip_v=flip_v),
+                patch(f"{TILES_LOGGER}.select_plan_tiles", return_value=(key,)),
+            ):
+                harness = self._loaded(
+                    replace(plane_data(tile_spec(base_scale=0.0)), flip_v=flip_v)
+                )
+                ((_size, _width, _height, corners),) = harness.renderer.tiles.values()
+                self.assertAlmostEqual(corners[1], first_corner_y)
+
+    def test_removing_the_page_removes_its_tiles_and_requests(self):
+        harness = self._loaded()
+        tile_id = harness.renderer.draw_list[0]
+        cancelled = harness.worker.cancel_all_calls
+        harness.controller.set_plane(None)
+        self.assertEqual(harness.worker.cancel_all_calls, cancelled + 1)
+        self.assertEqual(harness.renderer.tiles, {})
+        self.assertIsNone(harness.controller.tile_key(tile_id))
+        harness.look(400.0)
+        self.assertEqual(harness.renderer.draw_list, [])
+        self.assertEqual(harness.worker.pending, [])
+
+    def test_a_visible_page_without_a_tile_source_requests_nothing(self):
+        harness = self._loaded()
+        harness.controller.set_plane(replace(plane_data(), tile_source=None))
+        harness.look(400.0)
+        self.assertEqual(harness.renderer.draw_list, [])
+        self.assertEqual(harness.worker.pending, [])
+
+    def test_a_new_page_starts_without_the_tiles_of_the_old_page(self):
+        harness = ControllerHarness()
+        harness.controller.set_plane(plane_data())
+        harness.look(400.0)
+        jobs = harness.worker.pending
+        loaded, waiting, failed = jobs[0], jobs[1], jobs[2]
+        harness.controller.tile_ready(finished(loaded))
+        harness.controller.prepare_frame()
+        harness.controller.tile_ready(finished(waiting))
+        with self.assertLogs(TILES_LOGGER, level=logging.WARNING):
+            harness.controller.tile_ready(finished(failed, failed=True))
+        harness.controller.set_plane(plane_data(tile_spec(page_index=1)))
+        self.assertFalse(harness.controller.has_pending_uploads())
+        harness.look(400.0)
+        self.assertEqual(harness.renderer.draw_list, [])
+        self.assertEqual(
+            {job.key for job in harness.worker.pending}, {job.key for job in jobs}
+        )
+        with self.assertLogs(TILES_LOGGER, level=logging.WARNING):
+            harness.finish_all(failed=True)
+
+    def test_moving_the_page_rebuilds_its_tiles(self):
+        harness = self._loaded()
+        harness.controller.set_plane(replace(plane_data(), plane_x=-PLANE_W))
+        self.assertEqual(harness.renderer.clears, 1)
+
+    def test_a_page_without_a_size_requests_nothing(self):
+        for size in (
+            {"unrotated_width_pts": 0.0},
+            {"unrotated_height_pts": 0.0},
+        ):
+            with self.subTest(size=size):
+                harness = self._loaded(plane_data(tile_spec(**size)))
+                self.assertEqual(harness.worker.pending, [])
+                self.assertEqual(harness.renderer.uploads, [])
+
+
+class PlanTileLevelTests(unittest.TestCase):
+    def _scales(self, distance, quality=QUALITY, **spec):
+        harness = ControllerHarness(quality)
+        harness.controller.set_plane(plane_data(tile_spec(**spec)))
+        harness.look(distance)
+        return {job.frame.scale for job in harness.worker.pending}
+
+    def _grid(self, max_scale=QUALITY.max_tile_render_scale):
+        spec = tile_spec()
+        return PlanTileGrid(
+            *spec.display_size_pts, PlanPlane(0, 0, PLANE_W, PLANE_H, 0), max_scale
+        )
+
+    def test_the_coarsest_level_is_used_when_the_page_image_is_coarser(self):
+        self.assertEqual(
+            self._scales(30000.0, base_scale=0.0), {self._grid().level_scale(0)}
+        )
+
+    def test_a_level_as_sharp_as_the_page_image_is_not_requested(self):
+        grid = self._grid()
+        distance = next(
+            distance
+            for distance in range(200, 6000, 100)
+            if self._scales(distance, base_scale=0.0) == {grid.level_scale(3)}
+        )
+        self.assertEqual(self._scales(distance, base_scale=grid.level_scale(3)), set())
+        self.assertEqual(
+            self._scales(distance, base_scale=grid.level_scale(3) * 0.99),
+            {grid.level_scale(3)},
+        )
+
+    def test_the_finest_level_alone_is_still_requested(self):
+        grid = self._grid()
+        finest = grid.level_scale(grid.max_level)
+        self.assertEqual(self._scales(50.0, base_scale=finest * 0.99), {finest})
+        self.assertEqual(self._scales(50.0, base_scale=finest), set())
+        self.assertEqual(self._scales(50.0, base_scale=finest * 9), set())
+
+    def test_a_tile_is_about_as_sharp_as_the_screen(self):
+        for distance in (400.0, 900.0, 1600.0, 2500.0):
+            with self.subTest(distance=distance):
+                harness = ControllerHarness()
+                harness.controller.set_plane(plane_data(tile_spec(base_scale=0.0)))
+                harness.look(distance)
+                finest = max(job.frame.scale for job in harness.worker.pending)
+                page_px = PAGE_W_PTS * finest
+                screen_px = PLANE_W / distance * harness.renderer.view.focal_px
+                self.assertGreater(page_px / screen_px, 2**-0.5)
+                self.assertLess(page_px / screen_px, 2**0.5)
+
+    def test_half_the_budget_limits_the_tiles_of_one_view(self):
+        for budget, limit in (
+            (40, 20),
+            (24, 12),
+            (1, 4),
+            (4 * DEFAULT_MAX_TILES, DEFAULT_MAX_TILES),
+        ):
+            with self.subTest(budget=budget):
+                quality = replace(
+                    QUALITY, tile_memory_budget_bytes=budget * TILE_GPU_BYTES
+                )
+                harness = ControllerHarness(quality)
+                harness.controller.set_plane(plane_data(tile_spec(base_scale=0.0)))
+                with patch(f"{TILES_LOGGER}.select_plan_tiles", return_value=()) as f:
+                    harness.look(400.0)
+                self.assertEqual(f.call_args.args[1].max_tiles, limit)
+
+
+class PlanTileUpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.harness = ControllerHarness()
+        self.controller = self.harness.controller
+        self.controller.set_plane(plane_data())
+        self.harness.look(400.0)
+
+    def _load(self):
+        self.harness.finish_all()
+        self.harness.drain()
+
+    def test_a_coarse_tile_in_the_view_does_not_hide_the_finer_ones(self):
+        fine = self.harness.worker.pending[0].key
+        coarse = PlanTileKey(0, 0, 0)
+        with patch(f"{TILES_LOGGER}.select_plan_tiles", return_value=(coarse, fine)):
+            self.harness.look(400.0)
+        self.assertEqual([job.key for job in self.harness.worker.pending], [fine])
+
+    def test_a_frame_asks_for_another_only_while_uploads_wait(self):
+        self.harness.finish_all()
+        before = self.harness.updates
+        self.controller.prepare_frame()
+        self.assertTrue(self.controller.has_pending_uploads())
+        self.assertEqual(self.harness.updates, before + 1)
+        self.harness.drain()
+        before = self.harness.updates
+        self.controller.prepare_frame()
+        self.assertEqual(self.harness.updates, before)
+
+    def test_hiding_the_plan_stops_drawing_and_requesting(self):
+        self.harness.finish_all()
+        self.controller.prepare_frame()
+        self.assertTrue(self.harness.renderer.draw_list)
+        self.assertTrue(self.harness.worker.pending)
+        self.controller.set_visible(False)
+        self.controller.prepare_frame()
+        self.assertEqual(self.harness.renderer.draw_list, [])
+        self.assertEqual(self.harness.worker.pending, [])
+
+    def test_the_blurriest_tiles_are_requested_first(self):
+        self.harness.look(700.0, x=CENTRE[0] + 2000.0)
+        grid = PlanTileGrid(
+            *tile_spec().display_size_pts,
+            PlanPlane(-PLANE_W, 0.0, PLANE_W, PLANE_H, 0.0, flip_u=True),
+            QUALITY.max_tile_render_scale,
+        )
+        sharpness = [
+            texels_per_pixel(grid, job.key, self.harness.renderer.view)
+            for job in self.harness.worker.pending
+        ]
+        self.assertGreater(len(set(sharpness)), 1)
+        self.assertEqual(sharpness, sorted(sharpness))
+
+    def test_a_tile_delivered_twice_is_uploaded_once(self):
+        job = self.harness.worker.pending[0]
+        self.controller.tile_ready(finished(job))
+        self.controller.tile_ready(finished(job))
+        self.controller.prepare_frame()
+        self.assertEqual(len(self.harness.renderer.uploads), 1)
+
+    def test_a_result_without_usable_pixels_is_a_failure(self):
+        jobs = self.harness.worker.pending
+        with self.assertLogs(TILES_LOGGER, level=logging.WARNING):
+            self.controller.tile_ready(replace(finished(jobs[0]), failed=True))
+            self.controller.tile_ready(replace(finished(jobs[1]), pixels_rgba=None))
+        self.assertFalse(self.controller.has_pending_uploads())
+
+    def test_an_evicted_tile_is_forgotten(self):
+        self._load()
+        loaded = {i: self.controller.tile_key(i) for i in self.harness.renderer.tiles}
+        self.controller.configure(
+            replace(QUALITY, tile_memory_budget_bytes=4 * TILE_GPU_BYTES)
+        )
+        self.assertTrue(self.harness.renderer.removed)
+        for tile_id, key in loaded.items():
+            kept = tile_id in self.harness.renderer.tiles
+            self.assertEqual(self.controller.tile_key(tile_id), key if kept else None)
+
+    def test_a_smaller_budget_evicts_the_tiles_drawn_longest_ago(self):
+        self._load()
+        self.harness.look(400.0, x=CENTRE[0] + 3000.0)
+        self._load()
+        self.harness.look(400.0)
+        drawn = set(self.harness.renderer.draw_list)
+        self.assertLess(drawn, set(self.harness.renderer.tiles))
+        self.controller.configure(
+            replace(QUALITY, tile_memory_budget_bytes=len(drawn) * TILE_GPU_BYTES)
+        )
+        self.assertEqual(set(self.harness.renderer.tiles), drawn)
+
+    def test_the_worker_state_is_reported(self):
+        self.assertIs(self.controller.worker_running, False)
+        self.harness.worker.running = True
+        self.assertIs(self.controller.worker_running, True)
+
+    def test_nothing_happens_after_shutdown(self):
+        self._load()
+        tile_id = self.harness.renderer.draw_list[0]
+        key = self.controller.tile_key(tile_id)
+        self.controller.tile_ready(
+            PlanTileResult(self.controller.generation, key, b"x", False)
+        )
+        self.controller.shutdown()
+        self.assertIsNone(self.controller.tile_key(tile_id))
+        self.assertFalse(self.controller.has_pending_uploads())
+        submitted = len(self.harness.worker.submitted)
+        cancelled = self.harness.worker.cancel_all_calls
+        updates = self.harness.updates
+        self.controller.shutdown()
+        self.controller.configure(replace(QUALITY, max_tile_render_scale=4.0))
+        self.controller.set_plane(plane_data(tile_spec(page_index=1)))
+        self.controller.tile_ready(
+            PlanTileResult(self.controller.generation, key, b"x", False)
+        )
+        self.controller.prepare_frame()
+        self.assertFalse(self.controller.has_pending_uploads())
+        self.assertEqual(self.harness.worker.shutdown_calls, 1)
+        self.assertEqual(self.harness.renderer.clears, 1)
+        self.assertEqual(self.harness.worker.cancel_all_calls, cancelled)
+        self.assertEqual(len(self.harness.worker.submitted), submitted)
+        self.assertEqual(self.harness.updates, updates)
+
+
 def _job(generation, level, col=0, row=0):
     key = PlanTileKey(level, col, row)
     return PlanTileJob(generation, key, None, float(level))
@@ -522,6 +808,42 @@ class PlanTileWorkerTests(unittest.TestCase):
         self.assertTrue(self.started.wait(WAIT_SECONDS))
         worker.shutdown(0.0)
         self.assertTrue(tokens[0].is_cancelled())
+
+    def test_a_worker_without_jobs_starts_no_thread(self):
+        worker = self._worker()
+        with patch(f"{TILES_LOGGER}.threading.Thread") as thread:
+            worker.submit([])
+            self.assertIs(worker.running, False)
+            self.assertIs(worker.shutdown(), True)
+            worker.submit([_job(1, 5)])
+        thread.assert_not_called()
+
+    def test_shutdown_reports_a_thread_that_is_still_busy(self):
+        def render(job, _token):
+            self.started.set()
+            self.release.wait(WAIT_SECONDS)
+            return PlanTileResult(job.generation, job.key, b"x", False)
+
+        worker = self._worker(render)
+        self.addCleanup(self.release.set)
+        worker.submit([_job(1, 5)])
+        self.assertTrue(self.started.wait(WAIT_SECONDS))
+        self.assertIs(worker.shutdown(0.0), False)
+        self.release.set()
+        self.assertIs(worker.shutdown(WAIT_SECONDS), True)
+        self.assertEqual(self.delivered, [])
+
+    def test_a_render_without_pixels_is_not_delivered(self):
+        empty = _job(1, 5)
+
+        def render(job, _token):
+            pixels = None if job is empty else b"x"
+            return PlanTileResult(job.generation, job.key, pixels, False)
+
+        worker = self._worker(render)
+        worker.submit([empty, _job(1, 6)])
+        self._wait(lambda: self.delivered)
+        self.assertEqual(self.delivered[0].key.level, 6)
 
     def test_shutdown_cancels_joins_and_closes_the_renderer(self):
         worker = self._worker()
@@ -782,6 +1104,75 @@ class PlanTileRasterizerTests(unittest.TestCase):
                             (column * 30, row * 40, 100),
                         )
         self.assertEqual(seen, 48)
+
+    def test_an_enlarged_raster_tile_is_smoothed(self):
+        image = QtGui.QImage(8, 6, QtGui.QImage.Format.Format_RGB32)
+        painter = QtGui.QPainter(image)
+        painter.fillRect(0, 0, 4, 6, QtGui.QColor("#000000"))
+        painter.fillRect(4, 0, 4, 6, QtGui.QColor("#ffffff"))
+        painter.end()
+        path = self.folder / "small.png"
+        self.assertTrue(image.save(str(path)))
+        pixels = self._first_tile(
+            tile_spec(
+                path,
+                vector=False,
+                unrotated_width_pts=400.0,
+                unrotated_height_pts=300.0,
+            )
+        )
+        row = [self._pixel(pixels, x, 100)[0] for x in range(TILE_TEXTURE_PX)]
+        self.assertLess({0, 255}, set(row))
+
+    def test_a_render_cancelled_while_drawing_returns_nothing(self):
+        picture = self._picture("a.png", QtGui.QColor(200, 0, 0))
+        for name, spec, owner, method in (
+            ("vector", self._spec(), self.rasterizer._pdf, "render_frame"),
+            ("raster", picture, self.rasterizer, "_raster_image"),
+        ):
+            token = RenderCancelToken()
+            real_read = getattr(owner, method)
+
+            def read_then_cancel(*args, _read=real_read, _token=token, **options):
+                image = _read(*args, **options)
+                self.assertFalse(image.isNull())
+                _token.cancel()
+                return image
+
+            with (
+                self.subTest(source=name),
+                patch.object(owner, method, side_effect=read_then_cancel) as read,
+            ):
+                self.assertIsNone(self._first_tile(spec, token))
+                read.assert_called_once()
+
+    def test_a_vector_tile_asks_only_for_its_visible_part(self):
+        spec = tile_spec(
+            self.pdf,
+            page_index=3,
+            unrotated_width_pts=800.0,
+            unrotated_height_pts=400.0,
+        )
+        grid = PlanTileGrid(800.0, 400.0, PlanPlane(0.0, 0.0, 1.0, 1.0, 0.0), 2.56)
+        frame = grid.tile_render_frame(PlanTileKey(1, 1, 0))
+        token = RenderCancelToken()
+        image = QtGui.QImage(10, 10, QtGui.QImage.Format.Format_RGB32)
+        with patch.object(
+            self.rasterizer._pdf, "render_frame", return_value=image
+        ) as render_frame:
+            self.rasterizer.render(spec, frame, token)
+        call = render_frame.call_args
+        # 800 pt at a scale of 1.28 are 1024 px; the second tile starts at 510 px.
+        scale = 1.28
+        self.assertEqual(call.args[:3], (str(self.pdf), 3, scale))
+        for value, expected in zip(
+            call.args[3:7],
+            (510 / scale, 0.0, 800 - 510 / scale, 400.0),
+            strict=True,
+        ):
+            self.assertAlmostEqual(value, expected)
+        self.assertEqual(call.args[7], 0)
+        self.assertIs(call.kwargs["native_cancel_token"], token)
 
     def test_a_cancelled_render_returns_nothing(self):
         token = RenderCancelToken()

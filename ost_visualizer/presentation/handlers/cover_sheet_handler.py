@@ -14,7 +14,7 @@ from ...application.dtos.collaboration_dtos import (
     ResourceRef,
 )
 from ...application.dtos.collaboration_resource_catalog import CollaborationResourceType
-from ...application.utils.user_text import user_error_message
+from ...application.utils.user_text import shared_user_sentence, user_error_message
 from ...domain.entities.config import Config
 from ...domain.entities.cover_sheet import resolve_bid_status_lock
 from ...domain.entities.file_state import normalize_path
@@ -1046,7 +1046,12 @@ class CoverSheetHandler:
                 PROJECT_WRITE_HANDLER_MESSAGE_THE_CHANGE_WAS_SAVED_BUT_THE,
             )
         elif not result:
-            show_error(parent, title, message)
+            reason = shared_user_sentence(result.failure_reason or "")
+            show_error(
+                parent,
+                title,
+                failure_message.format(db_locked_hint=reason or DB_LOCKED_HINT),
+            )
         return result.write_success
 
     def _iter_cover_sheet_pages(self, data):

@@ -92,6 +92,18 @@ class _TypedName(NamedTuple):
     field: TypedText
 
 
+class _ConditionNameDelegate(NameDelegate):
+    def eventFilter(self, editor: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        if (
+            event.type() == QtCore.QEvent.Type.FocusOut
+            and QtWidgets.QApplication.mouseButtons()
+            == QtCore.Qt.MouseButton.RightButton
+            and self.parent().viewport().underMouse()
+        ):
+            return False
+        return super().eventFilter(editor, event)
+
+
 class _ConditionsTree(QtWidgets.QTreeWidget):
     def __init__(self, parent_sidebar: ConditionsSidebar):
         super().__init__(parent_sidebar)
@@ -128,6 +140,28 @@ class _ConditionsTree(QtWidgets.QTreeWidget):
             super().keyPressEvent(event)
             return
         event.accept()
+
+    def closeEditor(
+        self,
+        editor: QtWidgets.QWidget,
+        hint: QtWidgets.QAbstractItemDelegate.EndEditHint,
+    ) -> None:
+        if self.currentColumn() != _COL_NAME:
+            hint = QtWidgets.QAbstractItemDelegate.EndEditHint.NoHint
+        super().closeEditor(editor, hint)
+
+    def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
+        if (
+            event.button() == QtCore.Qt.MouseButton.RightButton
+            and self._sidebar._name_editor() is not None
+        ):
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
+        super().mouseReleaseEvent(event)
+        if not self.viewport().rect().contains(event.position().toPoint()):
+            self._sidebar._focus_name_editor()
 
     def startDrag(self, supported_actions) -> None:
         if not self._sidebar._structure_edit_allowed:
@@ -302,7 +336,7 @@ class ConditionsSidebar(ReadablePanel):
             QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection
         )
         apply_condition_tree_style(self.tree)
-        self.tree.setItemDelegate(NameDelegate(self.tree))
+        self.tree.setItemDelegate(_ConditionNameDelegate(self.tree))
         self.tree.setAnimated(False)
         self.tree.setSortingEnabled(True)
         self.tree.setEditTriggers(
@@ -508,6 +542,11 @@ class ConditionsSidebar(ReadablePanel):
 
     def _name_editor(self) -> QtWidgets.QLineEdit | None:
         return open_name_editor(self.tree, self._name_column())
+
+    def _focus_name_editor(self) -> None:
+        editor = self._name_editor()
+        if editor is not None:
+            editor.setFocus()
 
     def _typed_name(self) -> _TypedName | None:
         field = typed_text(self.tree, self._name_column())
@@ -722,7 +761,8 @@ class ConditionsSidebar(ReadablePanel):
             }
         if self._project_name or self._conditions or self._folders:
             self._rebuild_tree()
-            self._restore_context_selection(selected_conditions, selected_folders)
+            if self._name_editor() is None:
+                self._restore_context_selection(selected_conditions, selected_folders)
         if enabled:
             self._open_type_group_keys = set()
         if notify:
@@ -1095,6 +1135,7 @@ class ConditionsSidebar(ReadablePanel):
             return
         if new_name == condition.name:
             return
+        self._restore_condition_item_name(item, condition.name)
         if self._condition_name_exists(new_name, condition_uid):
             show_warning(
                 self,
@@ -1104,12 +1145,15 @@ class ConditionsSidebar(ReadablePanel):
                 ),
                 validation=True,
             )
-            self._restore_condition_item_name(item, condition.name)
             return
-        self._restore_condition_item_name(item, condition.name)
         self.condition_renamed.emit(condition_uid, new_name)
 
     def _on_context_menu(self, pos: QtCore.QPoint) -> None:
+        self._open_context_menu(pos)
+        if isValid(self):
+            self._focus_name_editor()
+
+    def _open_context_menu(self, pos: QtCore.QPoint) -> None:
         item = self.tree.itemAt(pos)
         if item is None:
             return
@@ -1178,7 +1222,8 @@ class ConditionsSidebar(ReadablePanel):
         if item.isSelected():
             return
         self.tree.clearSelection()
-        self.tree.setCurrentItem(item)
+        if self._name_editor() is None:
+            self.tree.setCurrentItem(item)
         item.setSelected(True)
         self._sync_button_states()
 
@@ -1436,12 +1481,17 @@ class ConditionsSidebar(ReadablePanel):
         if not self._is_current_tree_item(item):
             return
         kind, uid = self._item_kind_uid(item)
-        if kind == _TYPE_FOLDER and uid and self._can_rename_context_target(kind, []):
+        editor = self._name_editor()
+        if editor is not None:
+            if item is self.tree.currentItem():
+                return
+            delegate = self.tree.itemDelegate()
+            delegate.commitData.emit(editor)
+            delegate.closeEditor.emit(editor)
+        if kind == _TYPE_FOLDER:
             self.start_folder_edit(uid)
-        elif kind == _TYPE_CONDITION and self._can_rename_context_target(
-            kind, self._selected_condition_uids
-        ):
-            self.tree.editItem(item, _COL_NAME)
+        elif self._can_rename_context_target(kind, [uid]):
+            self._open_name_editor(self._condition_items[uid], _COL_NAME)
 
     def _is_current_tree_item(self, item: QtWidgets.QTreeWidgetItem | None) -> bool:
         if item is None or not isValid(item) or item.treeWidget() is not self.tree:
@@ -1692,8 +1742,10 @@ class ConditionsSidebar(ReadablePanel):
             self._disconnect_folder_editor_signal()
         self._editing_folder = None
 
-    def _on_folder_editor_closed(self, _editor=None, _hint=None) -> None:
+    def _on_folder_editor_closed(self, editor=None, _hint=None) -> None:
         if self._editing_folder is None:
+            return
+        if editor is not None and self._name_editor() not in (None, editor):
             return
         item, folder_uid, original_name = self._editing_folder
         self._editing_folder = None
@@ -1711,6 +1763,7 @@ class ConditionsSidebar(ReadablePanel):
             return
         if new_name == original_name:
             return
+        item.setText(_COL_NO, original_name)
         if self._sibling_folder_name_exists(item, new_name):
             show_warning(
                 self,
@@ -1718,9 +1771,7 @@ class ConditionsSidebar(ReadablePanel):
                 CONDITIONS_SIDEBAR_MESSAGE_FOLDER_ALREADY_EXISTS.format(name=new_name),
                 validation=True,
             )
-            item.setText(_COL_NO, original_name)
             return
-        item.setText(_COL_NO, original_name)
         self.folder_renamed.emit(folder_uid, new_name)
 
     def _sibling_folder_name_exists(

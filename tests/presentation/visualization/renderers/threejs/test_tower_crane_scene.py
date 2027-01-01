@@ -291,6 +291,20 @@ class TowerCraneSceneDataTests(unittest.TestCase):
         crane = _crane("t1", 0.0, 0.0, 0.0, 0.0, spec=None)
         self.assertIsNone(build_tower_crane_scene_data([(_MESH, _metadata(crane))]))
 
+    def test_a_placement_without_a_spec_leaves_the_others_in(self):
+        good = _crane("t2", 1.0, 2.0, 3.0, 0.5)
+        alone = build_tower_crane_scene_data([(_MESH, _metadata(good))])
+        after_a_bad_one = build_tower_crane_scene_data(
+            [
+                (_MESH, _metadata(_crane("t1", 0.0, 0.0, 0.0, 0.0, spec=None))),
+                (_MESH, _metadata(good)),
+            ]
+        )
+        self.assertEqual(after_a_bad_one, alone)
+        self.assertEqual(
+            [len(alone["render_bounds"][side]) for side in ("min", "max")], [3, 3]
+        )
+
     def test_the_export_lists_the_parts_that_draw_no_edges(self):
         data = build_tower_crane_scene_data(
             [
@@ -442,6 +456,9 @@ class TowerCraneTemplateTests(unittest.TestCase):
 class TowerCraneScriptTests(unittest.TestCase):
     def setUp(self):
         self.html = _generate_html(_MINIMAL_SCENE, "Viewer")
+
+    def _functions(self, *names):
+        return "\n".join(_extract_js_function(self.html, name) for name in names)
 
     def test_crane_objects_need_their_footing_visible_and_the_toggle_on(self):
         functions = "\n".join(
@@ -908,6 +925,280 @@ class TowerCraneScriptTests(unittest.TestCase):
                 {"min": [0, 0, -10], "max": [10, 5, 0]},
                 {"min": [0, 0, -10], "max": [10, 5, 0]},
                 {"min": [1, 2, 3], "max": [4, 5, 6]},
+            ],
+        )
+
+    def test_a_placed_crane_has_the_place_keys_color_and_name_of_its_footing(self):
+        functions = self._functions(
+            "normalizeLayerUid",
+            "readVector3",
+            "readColor",
+            "towerCranePlacementKeys",
+            "addTowerCraneObject",
+            "placeTowerCranes",
+        )
+        script = f"""
+        class Vector3 {{
+          constructor(x, y, z) {{ Object.assign(this, {{x, y, z}}); }}
+          copy(v) {{ return Object.assign(this, {{x: v.x, y: v.y, z: v.z}}); }}
+          clone() {{ return new Vector3(this.x, this.y, this.z); }}
+        }}
+        class Group {{
+          constructor() {{
+            this.children = []; this.position = new Vector3(0, 0, 0);
+            this.rotation = {{y: 0}};
+          }}
+          add(child) {{ this.children.push(child); }}
+        }}
+        class Mesh {{
+          constructor(geometry, material) {{
+            Object.assign(this, {{geometry, material, userData: {{}}, isMesh: true}});
+            this.layers = {{set: (layer) => {{ this.layer = layer; }}}};
+          }}
+        }}
+        class LineSegments extends Mesh {{
+          constructor(...args) {{ super(...args); this.isMesh = false; }}
+        }}
+        class Color {{ constructor(r, g, b) {{ this.rgb = [r, g, b]; }} }}
+        class LineBasicMaterial {{
+          constructor(options) {{ this.color = options.color.rgb; }}
+        }}
+        const THREE = {{Vector3, Group, Mesh, LineSegments, LineBasicMaterial, Color}};
+        const UNLAYERED_UID = "none";
+        const createNativeMaterial = (kind, color, alpha) => [kind, color, alpha];
+        const withEdgeDepthPull = (material) => material;
+        const registered = [], elements = [];
+        const registerVisibilityObject = (keys, object, visible) =>
+          registered.push([keys, object.isMesh, object.userData.towerCrane, visible]);
+        const registerSceneElement = (keys, object) =>
+          elements.push([keys.elementId, object.isMesh]);
+        const scene = new Group(), edgesRoot = new Group();
+        const transparentMeshes = [], hoverMeshes = [], sectionPlanes = [];
+        const NATIVE_TRANSPARENT_ALPHA = 0.99, EDGE_COLOR_SCALE = 0.5;
+        const OPAQUE_LAYER = 0, TRANSPARENT_LAYER = 1, EDGE_LAYER = 2;
+        {functions}
+        const layouts = [[
+          {{geometry: "steel", edgesGeometry: "lines", color: [1, 0, 0], alpha: 1}},
+          {{geometry: "glass", edgesGeometry: null, color: [0, 0, 1], alpha: 0.4}},
+        ]];
+        const placement = {{
+          position: [1, 2, 3], rotation_y: 0.5, layout: 0, hover: "F1",
+          page_uid: "p", layer_uid: "l", condition_uid: "c", area_uid: "a",
+          takeoff_uid: "7",
+        }};
+        const placed = placeTowerCranes(layouts, [
+          placement,
+          {{...placement, takeoff_uid: "8", tint: [0, 1, 0]}},
+          {{...placement, rotation_y: "x"}},
+        ]);
+        const frame = (group) =>
+          [group.position.x, group.position.y, group.position.z, group.rotation.y];
+        const mesh = (m) => [m.geometry, m.material, m.layer, m.userData.hoverName];
+        console.log(JSON.stringify({{
+          placed,
+          frames: [...scene.children, ...edgesRoot.children].map(frame),
+          meshes: scene.children.map((group) => group.children.map(mesh)),
+          lines: edgesRoot.children.map((group) => group.children.map(
+            (l) => [l.geometry, l.material.color, l.layer])),
+          passes: transparentMeshes.map((m) => [m.userData.accumMaterial,
+            m.userData.revealageMaterial, m.userData.fallbackMaterial]),
+          hover: hoverMeshes.length,
+          registered: registered.slice(0, 3),
+          elements,
+        }}));
+        """
+        seen = json.loads(_run_node(script))
+        red, blue, green = [1, 0, 0], [0, 0, 1], [0, 1, 0]
+        self.assertEqual(seen["placed"], 2)
+        self.assertEqual(seen["frames"], [[1, 2, 3, 0.5]] * 4)
+        self.assertEqual(
+            seen["meshes"],
+            [
+                [
+                    ["steel", ["opaque", steel, 1], 0, "F1"],
+                    ["glass", ["accum", glass, 0.4], 1, "F1"],
+                ]
+                for steel, glass in ((red, blue), (green, green))
+            ],
+        )
+        self.assertEqual(
+            seen["lines"], [[["lines", [0.5, 0, 0], 2]], [["lines", [0, 0.5, 0], 2]]]
+        )
+        self.assertEqual(
+            seen["passes"],
+            [
+                [[kind, color, 0.4] for kind in ("accum", "revealage", "fallback")]
+                for color in (blue, green)
+            ],
+        )
+        self.assertEqual(seen["hover"], 4)
+        keys = {
+            "pageUid": "p",
+            "usesPage3dVisibility": True,
+            "layerUid": "l",
+            "conditionUid": "c",
+            "areaUid": "a",
+            "elementId": "crane-7",
+        }
+        self.assertEqual(
+            seen["registered"],
+            [
+                [keys, True, True, True],
+                [keys, False, True, True],
+                [keys, True, True, True],
+            ],
+        )
+        self.assertEqual(
+            seen["elements"],
+            [
+                ["crane-7", True],
+                ["crane-7", True],
+                ["crane-8", True],
+                ["crane-8", True],
+            ],
+        )
+
+    def test_kit_parts_are_read_in_the_frame_of_the_kit_with_their_materials(self):
+        script = f"""
+        // A matrix is a scale and a move here; normals only take the turn (sign).
+        class Vector3 {{
+          fromBufferAttribute(a, i) {{
+            [this.x, this.y, this.z] = a.values.slice(i * 3, i * 3 + 3); return this;
+          }}
+          applyMatrix4(m) {{
+            this.x = this.x * m.scale + m.move; this.y *= m.scale; this.z *= m.scale;
+            return this;
+          }}
+          applyMatrix3(m) {{ this.x *= m.s; this.y *= m.s; this.z *= m.s; return this; }}
+          normalize() {{
+            const n = Math.hypot(this.x, this.y, this.z);
+            this.x /= n; this.y /= n; this.z /= n; return this;
+          }}
+        }}
+        class Matrix3 {{ getNormalMatrix(m) {{ this.s = m.scale; return this; }} }}
+        class BufferAttribute {{
+          constructor(array, size) {{ this.array = array; this.size = size; }}
+        }}
+        class BufferGeometry {{
+          constructor() {{ this.attributes = {{}}; }}
+          setAttribute(name, value) {{ this.attributes[name] = value; }}
+          setIndex(value) {{ this.index = value; }}
+        }}
+        const THREE = {{Vector3, Matrix3, BufferAttribute, BufferGeometry}};
+        {self._functions("towerCraneKitParts", "towerCraneGeometries")}
+        let updated = 0;
+        const attribute = (values) => ({{values, count: values.length / 3}});
+        const node = (kind, index, material) => ({{
+          [kind]: true, material, matrixWorld: {{scale: -2, move: 10}},
+          geometry: {{
+            index: index && {{array: index}},
+            getAttribute: (name) => attribute(
+              name === "position" ? [1, 2, 3, 4, 5, 6] : [0, 0, 3, 0, 5, 0]),
+          }},
+        }});
+        const color = {{r: 0.1, g: 0.2, b: 0.3}};
+        const child = (name, userName, nodes) => ({{
+          name, userData: userName ? {{name: userName}} : {{}},
+          traverse: (visit) => [{{}}, ...nodes].forEach(visit),
+        }});
+        const kit = towerCraneKitParts({{scene: {{
+          updateMatrixWorld: () => {{ updated += 1; }},
+          children: [
+            child("mast001", "mast.1", [
+              node("isMesh", [1, 0], {{color, transparent: true, opacity: 0.4}}),
+              node("isLineSegments", null, {{color, opacity: 0.4}}),
+            ]),
+            child("hook", "", [node("isMesh", null, undefined)]),
+          ],
+        }}}});
+        const plain = (entry) => ({{
+          ...entry, positions: [...entry.positions], normals: [...entry.normals],
+        }});
+        const parts = [...kit].map(([name, part]) =>
+          [name, part.meshes.map(plain), part.lines.map(plain)]);
+        const group = {{positions: [1, 2, 3], normals: [0, 0, 1],
+          indices: [0, 70000], edges: [4, 5, 6], color: [1, 0, 0], alpha: 0.4}};
+        const built = towerCraneGeometries(group);
+        const bare = towerCraneGeometries({{...group, edges: []}});
+        const data = (a) => [[...a.array], a.size];
+        console.log(JSON.stringify({{updated, parts, built: [
+          data(built.geometry.attributes.position),
+          data(built.geometry.attributes.normal), data(built.geometry.index),
+          data(built.edgesGeometry.attributes.position), built.color, built.alpha,
+          bare.edgesGeometry,
+        ]}}));
+        """
+        seen = json.loads(_run_node(script))
+        self.assertEqual(seen["updated"], 1)
+        mesh = {
+            "positions": [8, -4, -6, 2, -10, -12],
+            "normals": [0, 0, -1, 0, -1, 0],
+            "indices": [1, 0],
+            "color": [0.1, 0.2, 0.3],
+            "alpha": 0.4,
+        }
+        line = {**mesh, "normals": [0] * 6, "indices": [0, 1], "alpha": 1}
+        bare = {**mesh, "indices": [0, 1], "color": [0.7, 0.7, 0.7], "alpha": 1}
+        self.assertEqual(
+            seen["parts"], [["mast.1", [mesh], [line]], ["hook", [bare], []]]
+        )
+        self.assertEqual(
+            seen["built"],
+            [
+                [[1, 2, 3], 3],
+                [[0, 0, 1], 3],
+                [[0, 70000], 1],
+                [[4, 5, 6], 3],
+                [1, 0, 0],
+                0.4,
+                None,
+            ],
+        )
+
+    def test_the_toggle_hides_the_cranes_and_the_controls_come_and_go_together(self):
+        script = f"""
+        const element = () => ({{hidden: true, checked: true}});
+        const towerCraneControls = [element(), element(), element()];
+        const towerCraneToggle = towerCraneControls[1], towerCraneCredit = element();
+        let towerCraneEnabled = true, refreshed = 0;
+        const applyObjectVisibility = () => {{ refreshed += 1; }};
+        {self._functions("showTowerCraneControls", "setTowerCraneEnabled")}
+        const hidden = () => [...towerCraneControls, towerCraneCredit].map((e) => e.hidden);
+        const out = [];
+        showTowerCraneControls(true); out.push(hidden());
+        showTowerCraneControls(false); out.push(hidden());
+        setTowerCraneEnabled(false);
+        out.push([towerCraneEnabled, towerCraneToggle.checked, refreshed]);
+        console.log(JSON.stringify(out));
+        """
+        self.assertEqual(
+            json.loads(_run_node(script)), [[False] * 4, [True] * 4, [False, False, 1]]
+        )
+        listener = _compact_code(
+            'towerCraneToggle.addEventListener("change", () => '
+            "setTowerCraneEnabled(towerCraneToggle.checked))"
+        )
+        self.assertEqual(_compact_code(self.html).count(listener), 1)
+        # Its definition and the call that starts it.
+        self.assertEqual(self.html.count("loadTowerCranes()"), 2)
+
+    def test_the_credit_links_lead_to_the_model_its_author_and_the_license(self):
+        script = f"""
+        const items = [];
+        const document = {{createElement: () => ({{}})}};
+        const towerCraneCredit = {{append: (...added) => items.push(...added)}};
+        {self._functions("renderTowerCraneCredit")}
+        renderTowerCraneCredit([{{title: "One", author: "A", license: "CC",
+          source_url: "s", author_url: "a", license_url: "l"}}]);
+        console.log(JSON.stringify(items.filter((i) => i.href !== undefined)
+          .map((i) => [i.textContent, i.href, i.target, i.rel])));
+        """
+        self.assertEqual(
+            json.loads(_run_node(script)),
+            [
+                ["One", "s", "_blank", "noopener"],
+                ["A", "a", "_blank", "noopener"],
+                ["CC", "l", "_blank", "noopener"],
             ],
         )
 

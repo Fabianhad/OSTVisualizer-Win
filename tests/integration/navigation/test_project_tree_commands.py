@@ -1,3 +1,4 @@
+import contextlib
 import os
 import unittest
 from types import SimpleNamespace
@@ -142,12 +143,14 @@ class ProjectTreeCommandWorkflowTests(unittest.TestCase):
             project_data_service=SimpleNamespace(
                 get_hierarchy=lambda: SimpleNamespace(
                     find_bid_info=lambda ref: SimpleNamespace(name=ref.bid_uid)
-                )
+                ),
+                listed_names_held=contextlib.nullcontext,
+                hold_own_copy=lambda _file_path, _bid_uid: None,
             ),
             project_write_service=write_service,
             ui_state_manager=ui_state,
             deferred_persistence_manager=SimpleNamespace(
-                flush_for_file=lambda _path: True
+                flush_for_file=lambda _path: True, replaced_refusals=lambda: 0
             ),
         )
         handler._run_progress_dialog = lambda _title, work, **_options: (

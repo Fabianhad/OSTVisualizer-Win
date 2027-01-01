@@ -94,6 +94,7 @@ from ...texts import (
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_VALID_SCALE,
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SCALE,
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SIZE,
+    PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_STORED_ANGLE,
 )
 from ...utils.image_show_mode import mode_to_flags
 from ..core.geometry.ost_linear_geom import (
@@ -722,6 +723,8 @@ class PDFExporter:
         export_page = self._page_with_export_geometry(page, page_info)
         if page.overlay_units_per_sheet_inch is None:
             message = PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SCALE
+        elif not math.isfinite(page.overlay_rotation + page.deskew_rotation_overlay):
+            message = PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_STORED_ANGLE
         elif min(export_page.overlay_rect_page_points()[2:]) <= 0.0:
             message = PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SIZE
         else:

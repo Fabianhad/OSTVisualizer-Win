@@ -1,13 +1,20 @@
 import importlib
 import math
 import unittest
+import uuid
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from PySide6 import QtWidgets
 
 import tests.presentation.handlers.test_plan_view_action_handler as action_fixtures
-from ost_visualizer.application.dtos.collaboration_dtos import PlanItemsPastePayload
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    AuthoritativeMutationResult,
+    MutationOutcomeStatus,
+    PlanItemsPastePayload,
+    QueuedMutationResult,
+)
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
     annotation_resource_id,
 )
@@ -846,6 +853,140 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
         self.assertEqual(self.link_targets(), [])
         self.assertTrue(self.history.can_undo())
 
+    def linked_items(self):
+        return [
+            BidAnnotation(
+                uid=kind,
+                annotation_type=kind,
+                page_uid=self.page,
+                position=[0.0, 0.0, 5.0, 5.0],
+                properties={
+                    "BidTakeoffFromUID": "5",
+                    "BidTakeoffToUID": "6",
+                    "Text": kind,
+                },
+            )
+            for kind in ("line", "dimension", "arrow")
+        ]
+
+    def show_linked_items(self):
+        data = self.fixture.data
+        data.annotations = self.linked_items()
+        self.fixture.refresh()
+        walls = {uid: SimpleNamespace(uid=uid, page_uid=self.page) for uid in "56"}
+        data.get_takeoff = walls.get
+        keys = self.window.plan_view.find_annotation_keys_by_uid_type(
+            {(item.uid, item.annotation_type) for item in data.annotations}
+        )
+        self.assertEqual(len(keys), 3)
+        return sorted(keys)
+
+    def test_local_undo_of_a_delete_brings_linked_items_back_without_links(self):
+        data = self.fixture.data
+        self.window._on_elements_deleted(self.show_linked_items())
+        self.assertEqual(data.annotations, [])
+        for cycle in range(2):
+            with self.subTest(cycle=cycle):
+                self.writer.next_uids = [f"{cycle}-{index}" for index in range(3)]
+                self.assertTrue(self.history.undo())
+                stored = self.writer.insert_calls[-1][2]
+                for items in (stored, data.annotations):
+                    self.assertEqual(
+                        sorted(
+                            (item.annotation_type, item.properties) for item in items
+                        ),
+                        [
+                            (kind, {"Text": kind})
+                            for kind in ("arrow", "dimension", "line")
+                        ],
+                    )
+                self.assertTrue(self.history.redo())
+                self.assertEqual(data.annotations, [])
+        self.assertEqual(self.told, [])
+
+    def test_shared_undo_of_a_delete_keeps_the_links_whose_numbers_are_unique(self):
+        self.show_linked_items()
+        self.window._push_sql_annotation_delete_history(
+            self.fixture.bid_ref, self.linked_items()
+        )
+        self.history.undo()
+        payload = self.write.queued_pastes[-1][1]
+        self.assertEqual(
+            [spec.properties for spec in payload.annotation_specs],
+            [item.properties for item in self.linked_items()],
+        )
+
+    def test_a_refused_shared_undo_of_a_delete_can_be_tried_again(self):
+        self.show_linked_items()
+        self.window._push_sql_annotation_delete_history(
+            self.fixture.bid_ref, self.linked_items()
+        )
+        self.history.undo()
+        self.write.queued_pastes[-1][-1](
+            QueuedMutationResult(
+                operation_id=str(uuid.uuid4()),
+                database_id=self.fixture.bid_ref.file_path,
+                runtime_generation=1,
+                outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+            )
+        )
+        self.assertTrue(self.history.can_undo())
+        self.assertFalse(self.history.can_redo())
+        sent = len(self.write.queued_pastes)
+        self.history.undo()
+        self.assertEqual(len(self.write.queued_pastes), sent + 1)
+
+    def test_an_undo_tells_the_layer_that_replaced_a_missing_one(self):
+        notices = []
+        self.fixture.bus.subscribe(
+            AppEvents.STATUS_NOTICE, lambda message, **_kw: notices.append(message)
+        )
+        told = (
+            '1 annotation was put on the layer "Annotation" because its own layer no '
+            "longer exists."
+        )
+        text = BidAnnotation(
+            uid="note",
+            annotation_type="text",
+            page_uid=self.page,
+            layer_uid="99",
+            position=[0.0, 0.0, 5.0, 5.0],
+            properties={"Text": "Note"},
+        )
+        answer = AuthoritativeMutationResult(
+            created_uid_maps=(("annotations", (("text/note", "new"),)),),
+            replaced_annotation_layers=(("text/note", "3"),),
+        )
+        self.fixture.data.annotations = [text]
+        self.fixture.refresh()
+        (key,) = self.window.plan_view.find_annotation_keys_by_uid_type(
+            {("note", "text")}
+        )
+        real_paste = self.write.execute_plan_items_paste_local
+        self.write.execute_plan_items_paste_local = lambda *args, **options: replace(
+            real_paste(*args, **options), authoritative_result=answer
+        )
+        self.window._on_elements_deleted([key])
+        self.writer.next_uids = ["new"]
+        self.assertTrue(self.history.undo())
+        self.assertEqual(notices, [told])
+        self.assertEqual([a.layer_uid for a in self.fixture.data.annotations], ["3"])
+
+        notices.clear()
+        self.window._push_sql_annotation_delete_history(self.fixture.bid_ref, [text])
+        self.history.undo()
+        self.assertEqual(notices, [])
+        self.write.queued_pastes[-1][-1](
+            QueuedMutationResult(
+                operation_id=str(uuid.uuid4()),
+                database_id=self.fixture.bid_ref.file_path,
+                runtime_generation=1,
+                outcome_status=MutationOutcomeStatus.COMMITTED,
+                authoritative_result=answer,
+            )
+        )
+        self.assertEqual(notices, [told])
+
     def place_link_through_dialog(self, target):
 
         window_module = importlib.import_module(
@@ -915,6 +1056,22 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
         )
         self.assertEqual(self.link_targets(), [("placed-2", "view-2")])
         self.assertEqual(self.told, [])
+
+    def test_local_placement_redo_without_its_named_view_leaves_the_list(self):
+        data = self.fixture.data
+        data.annotations.remove(self.link)
+        self.fixture.refresh()
+        self.writer.next_uids = ["placed"]
+        self.place_link_through_dialog("view")
+        self.history.undo()
+        self.assertTrue(self.history.can_redo())
+        data.annotations.remove(self.view)
+        inserts_before = len(self.writer.insert_calls)
+        self.assertFalse(self.history.redo())
+        self.assertFalse(self.history.can_redo())
+        self.assertFalse(self.history.redo())
+        self.assertEqual(self.told, [HOTLINK_VIEW_UNAVAILABLE_MESSAGE])
+        self.assertEqual(len(self.writer.insert_calls), inserts_before)
 
     def restore_view_through_sql_undo(self, new_uid):
         data = self.fixture.data

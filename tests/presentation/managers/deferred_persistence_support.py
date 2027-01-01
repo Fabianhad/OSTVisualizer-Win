@@ -344,7 +344,10 @@ class RecordingPlanView:
         self.layer_visibility_calls.append((layer_uid, show, conditions))
         return True
 
-    def apply_all_layer_visibility(self, show, conditions):
+    def apply_all_layer_visibility(
+        self, show, conditions, *, annotations_without_a_layer
+    ):
+        del annotations_without_a_layer
         self.all_layer_visibility_calls.append((show, conditions))
         return True
 

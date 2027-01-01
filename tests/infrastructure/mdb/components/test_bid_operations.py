@@ -12,6 +12,7 @@ from pathlib import Path
 import pyodbc
 
 import tests.helpers.mdb.schema_support as access
+from ost_visualizer.application.dtos.left_out_notes_dto import LeftOutNotes
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     CyclicBidOwnedReferenceError,
     DanglingBidOwnedReferenceError,
@@ -974,6 +975,51 @@ class BidOperationsPersistenceTests(unittest.TestCase):
             0,
         )
 
+    def test_a_legacy_page_setting_loses_its_link_to_an_area_without_a_bid(self):
+        conn = sqlite3.connect(":memory:")
+        for statement in (
+            "CREATE TABLE Settings (NextBidNo INTEGER)",
+            "INSERT INTO Settings VALUES (2)",
+            "CREATE TABLE Bids (UID INTEGER, BidNo INTEGER, JobName TEXT)",
+            "INSERT INTO Bids VALUES (1, 1, 'Source')",
+            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)",
+            "INSERT INTO BidPages VALUES (20, 1), (21, 1)",
+            "CREATE TABLE BidAreas (UID INTEGER, BidUID INTEGER)",
+            "INSERT INTO BidAreas VALUES (30, 1), (31, NULL)",
+            "CREATE TABLE BidPageSettings (BidPageUID INTEGER, BidAreaUID INTEGER)",
+            "INSERT INTO BidPageSettings VALUES (20, 30), (21, 31)",
+        ):
+            conn.execute(statement)
+        self.assertEqual(
+            _SqliteDuplicateOps(conn).duplicate_bid("legacy.mdb", "1"), "2"
+        )
+        self.assertEqual(
+            conn.execute(
+                "SELECT BidPageUID, BidAreaUID FROM BidPageSettings ORDER BY BidPageUID"
+            ).fetchall(),
+            [(20, 30), (21, 31), (22, 32), (23, None)],
+        )
+
+    def test_notes_are_not_counted_when_the_copy_fails_in_the_end(self):
+        conn = sqlite3.connect(":memory:")
+        for statement in (
+            "CREATE TABLE Settings (NextBidNo INTEGER CHECK (NextBidNo < 3))",
+            "INSERT INTO Settings VALUES (2)",
+            "CREATE TABLE Bids (UID INTEGER, BidNo INTEGER, JobName TEXT)",
+            "INSERT INTO Bids VALUES (1, 1, 'Source')",
+            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)",
+            "INSERT INTO BidPages VALUES (20, 1), (21, NULL)",
+            "CREATE TABLE BidTexts (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER)",
+            "INSERT INTO BidTexts VALUES (40, 1, 21)",
+        ):
+            conn.execute(statement)
+        notes = LeftOutNotes()
+        with self.assertLogs("test", level="ERROR") as logs:
+            copied = _SqliteDuplicateOps(conn).duplicate_bid("full.mdb", "1", notes)
+        self.assertIsNone(copied)
+        self.assertIn("NextBidNo", logs.output[0])
+        self.assertEqual(notes.count, 0)
+
     def test_duplicate_bid_page_does_not_claim_orphan_page_companion(self):
         conn = sqlite3.connect(":memory:")
         conn.execute("CREATE TABLE Settings (NextBidNo INTEGER)")
@@ -1050,7 +1096,7 @@ class BidOperationsPersistenceTests(unittest.TestCase):
         self.assertEqual(
             ops._require_duplicable_bid_relationships(
                 _SqliteCursorWrapper(conn), ops._schema_ref, 1
-            ),
+            ).excluded_uids,
             {},
         )
 
@@ -1085,7 +1131,7 @@ class BidOperationsPersistenceTests(unittest.TestCase):
         self.assertEqual(
             ops._require_duplicable_bid_relationships(
                 _SqliteCursorWrapper(conn), ops._schema_ref, 1
-            ),
+            ).excluded_uids,
             {},
         )
 
@@ -1102,12 +1148,12 @@ class BidOperationsPersistenceTests(unittest.TestCase):
         self.assertEqual(
             ops._require_duplicable_bid_relationships(
                 _SqliteCursorWrapper(conn), ops._schema_ref, 1
-            ),
+            ).excluded_uids,
             {},
         )
 
     def test_duplicate_bid_relationship_preflight_rejects_hierarchy_parent_cycles(self):
-        for table in ("BidAreas", "BidConditionFolders", "BidPageFolders"):
+        for table in ("BidAreas", "BidPageFolders"):
             with self.subTest(table=table):
                 conn = sqlite3.connect(":memory:")
                 conn.execute(
@@ -2510,6 +2556,7 @@ class BidOperationsCompatibilityTests(unittest.TestCase):
                 _source_bid_uid,
                 _new_bid_uid,
                 page_uid_map,
+                _excluded_source_uids,
             ):
                 old_page_uid, new_page_uid = next(iter(page_uid_map.items()))
                 return self._copy_bid_table_rows(
@@ -2528,6 +2575,7 @@ class BidOperationsCompatibilityTests(unittest.TestCase):
                 source_bid_uid,
                 area_uid_map,
                 typical_area_uid_map,
+                _excluded_source_uids,
             ):
                 self.area_count_copy_calls.append(
                     (source_bid_uid, dict(area_uid_map), dict(typical_area_uid_map))
@@ -2543,8 +2591,9 @@ class BidOperationsCompatibilityTests(unittest.TestCase):
                 _new_uid,
                 schema=None,
                 relationship_uid_maps=None,
+                excluded_source_uids=None,
             ):
-                del self, schema, relationship_uid_maps
+                del self, schema, relationship_uid_maps, excluded_source_uids
                 return {
                     "BidConditions": {"30": "130"},
                     "BidAreas": {"60": "160"},
@@ -4498,10 +4547,44 @@ class DuplicateBidRelationshipGuardTests(unittest.TestCase):
             "through MasterAreaUID.",
         )
 
-    def test_cyclic_parent_graphs_block_the_duplicate_for_every_hierarchy(self):
+    def test_condition_folders_in_a_ring_are_copied_to_the_top_level(self):
+        conn = self._db(
+            "UPDATE BidConditionFolders SET ParentUID = 61 WHERE UID = 60",
+            "INSERT INTO BidConditionFolders VALUES (62, 1, 'Below the ring', 61)",
+            "INSERT INTO BidConditionFolders VALUES (63, 1, 'In itself', 63)",
+        )
+        source_sql = "SELECT * FROM BidConditionFolders WHERE BidUID = 1 ORDER BY UID"
+        source = _rows(conn, source_sql)
+        self.assertEqual(_BlobTypedOps(conn).duplicate_bid("x.mdb", "1"), "3")
+        self.assertEqual(
+            _rows(
+                conn,
+                "SELECT folder.Name, parent.BidUID, parent.Name, folder.ParentUID IS NULL "
+                "FROM BidConditionFolders folder LEFT JOIN BidConditionFolders parent "
+                "ON parent.UID = folder.ParentUID WHERE folder.BidUID = 3 "
+                "ORDER BY folder.Name",
+            ),
+            [
+                ("Below the ring", 3, "Cond child", 0),
+                ("Cond child", None, None, 1),
+                ("Cond root", None, None, 1),
+                ("In itself", None, None, 1),
+            ],
+        )
+        self.assertEqual(
+            _rows(
+                conn,
+                "SELECT folder.BidUID, folder.Name FROM BidConditions item "
+                "JOIN BidConditionFolders folder "
+                "ON folder.UID = item.BidConditionFolderUID WHERE item.BidUID = 3",
+            ),
+            [(3, "Cond child")],
+        )
+        self.assertEqual(_rows(conn, source_sql), source)
+
+    def test_cyclic_parent_graphs_block_the_duplicate_for_every_other_hierarchy(self):
         for table, ids in (
             ("BidAreas", (30, 31)),
-            ("BidConditionFolders", (60, 61)),
             ("BidPageFolders", (70, 71)),
         ):
             with self.subTest(table=table):
@@ -5407,7 +5490,37 @@ class DuplicateHelperContractTests(unittest.TestCase):
             )
             _ops, cursor, schema = self._ops(conn)
             with self.subTest(areas=areas, typicals=typicals):
-                self.assertIsNone(check(cursor, schema, 5))
+                self.assertEqual(check(cursor, schema, 5), [])
+
+    def test_a_bid_without_areas_has_no_area_counts_to_leave_out(self):
+        conn = contract_db(
+            "CREATE TABLE BidAreas (UID INTEGER, BidUID INTEGER)",
+            "INSERT INTO BidAreas VALUES (30, 2)",
+            "CREATE TABLE BidTypAreas (UID INTEGER, BidUID INTEGER)",
+            "CREATE TABLE BidTypAreaCounts (UID INTEGER, BidAreaUID INTEGER, BidTypAreaUID INTEGER)",
+            "INSERT INTO BidTypAreaCounts VALUES (50, 30, 99)",
+        )
+        ops, cursor, schema = self._ops(conn)
+        self.assertEqual(
+            ops._require_duplicable_indirect_area_counts(cursor, schema, 5), []
+        )
+
+    def test_a_legacy_area_translation_of_an_area_without_a_bid_stops_the_duplicate(
+        self,
+    ):
+        conn = contract_db(
+            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)",
+            "INSERT INTO BidPages VALUES (20, 5)",
+            "CREATE TABLE BidAreas (UID INTEGER, BidUID INTEGER)",
+            "INSERT INTO BidAreas VALUES (31, NULL)",
+            "CREATE TABLE BidAreaTranslations (UID INTEGER, BidPageUID INTEGER, MasterAreaUID INTEGER)",
+            "INSERT INTO BidAreaTranslations VALUES (50, 20, 31)",
+        )
+        ops, cursor, schema = self._ops(conn)
+        with self.assertRaisesRegex(
+            DanglingBidOwnedReferenceError, r"BidAreas\.UID=31"
+        ):
+            ops._require_duplicable_indirect_page_relationships(cursor, schema, 5)
 
     def test_page_relationship_validation_needs_the_page_identity_columns(self):
         check = BidOperationsMixin._require_duplicable_indirect_page_relationships
@@ -5570,7 +5683,8 @@ class DuplicateHelperContractTests(unittest.TestCase):
         )
         ops, cursor, schema = self._ops(conn)
         self.assertEqual(
-            ops._require_duplicable_bid_relationships(cursor, schema, 1), {}
+            ops._require_duplicable_bid_relationships(cursor, schema, 1).excluded_uids,
+            {},
         )
 
     def test_area_counts_are_checked_against_the_copied_bid_only(self):
@@ -6861,7 +6975,8 @@ class DuplicatePreflightTextIdentifierTests(unittest.TestCase):
         )
         cursor, schema = ops.cursor_and_schema()
         self.assertEqual(
-            ops._require_duplicable_bid_relationships(cursor, schema, 1), {}
+            ops._require_duplicable_bid_relationships(cursor, schema, 1).excluded_uids,
+            {},
         )
 
     def test_a_dangling_text_reference_is_reported_with_canonical_uids(self):
@@ -6881,7 +6996,7 @@ class DuplicatePreflightTextIdentifierTests(unittest.TestCase):
         )
         cursor, schema = ops.cursor_and_schema()
         self.assertEqual(
-            ops._require_duplicable_bid_relationships(cursor, schema, 1),
+            ops._require_duplicable_bid_relationships(cursor, schema, 1).excluded_uids,
             {"BidTakeoffTotals": {"50"}},
         )
 

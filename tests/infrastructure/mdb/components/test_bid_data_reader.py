@@ -20,6 +20,7 @@ import tests.helpers.mdb.schema_support as access
 from ost_visualizer.application.dtos.unread_tables import UnreadTableError
 from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
 from ost_visualizer.domain.entities.cdn_type import CdnType
+from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.file_results import BidLoadResult
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
@@ -33,6 +34,9 @@ from ost_visualizer.domain.entities.layer import BidLayer, Layer
 from ost_visualizer.domain.entities.page import build_pages_from_bid_data
 from ost_visualizer.domain.entities.project_factory import build_bid
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.domain.services.elevation import (
+    resolve_condition_elevation_bounds,
+)
 from ost_visualizer.domain.services.uom_service import (
     CALC_LINEAR_BOTH_SIDES,
     CALC_LINEAR_LENGTH,
@@ -4210,6 +4214,23 @@ class ElevationRecoveryTests(unittest.TestCase):
             "Ignoring unreadable elevation in condition 42 ('Broken @B 1/0\"') "
             f"of bid 1: {unreadable.exception}",
         )
+
+    def test_a_stored_elevation_with_feet_only_places_the_condition(self):
+        conditions = self._conditions(
+            [
+                (41, 1, "Slab @T 10'", Condition.TYPE_AREA, 6.0, 9, 3),
+                (42, 1, "Slab @B 10'", Condition.TYPE_AREA, 6.0, 9, 4),
+            ]
+        )
+        for uid, is_top, top, bottom in (
+            ("41", True, 120.0, 114.0),
+            ("42", False, 126.0, 120.0),
+        ):
+            with self.subTest(uid=uid):
+                condition = conditions[uid]
+                self.assertEqual((condition.z_value, condition.is_top), (120.0, is_top))
+                bounds = resolve_condition_elevation_bounds(condition)
+                self.assertEqual((bounds.top, bounds.bottom), (top, bottom))
 
     def test_a_feet_run_beyond_the_float_range_is_an_unreadable_elevation(self):
         name = "Huge @T " + "9" * 400 + "'x"

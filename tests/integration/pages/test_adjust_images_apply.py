@@ -10,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
+    DatabaseMutationResult,
     EditLeaseHandle,
     EditLeaseResult,
     MutationOutcomeStatus,
@@ -78,7 +79,8 @@ class AdjustImagesRepeatedApplyTests(unittest.TestCase):
         self.service._event_bus = self.events
         self.service._reload_database = self._reload
         self.service._execute_database_mutation = (
-            lambda _db, _resources, operation, **_kw: SimpleNamespace(
+            lambda _db, _resources, operation, **_kw: DatabaseMutationResult(
+                operation_id="00000000-0000-4000-8000-000000000001",
                 outcome_status=MutationOutcomeStatus.COMMITTED,
                 value=operation(create_autospec(IMutationRecorder, instance=True)),
             )

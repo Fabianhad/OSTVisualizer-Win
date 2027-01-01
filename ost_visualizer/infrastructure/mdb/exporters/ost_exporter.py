@@ -2,7 +2,8 @@ import contextlib
 import logging
 import os
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from xml.etree.ElementTree import Element, SubElement
 
@@ -34,6 +35,8 @@ from ....shared.texts import (
     OST_EXPORTER_MESSAGE_CANNOT_EXPORT_OST_BECAUSE_SOME_DATA_HAS_INVALID,
     OST_EXPORTER_MESSAGE_ITEM_WAS_LEFT_OUT_OF_THE_FILE,
     OST_EXPORTER_MESSAGE_ITEMS_WERE_LEFT_OUT_OF_THE_FILE,
+    OST_EXPORTER_MESSAGE_LINK_WAS_REMOVED_FROM_THE_FILE,
+    OST_EXPORTER_MESSAGE_LINKS_WERE_REMOVED_FROM_THE_FILE,
     OST_EXPORTER_MESSAGE_SOME_TEXTS_CONTAINED_CHARACTERS_THAT,
 )
 from ...parsers.ost_serializer import serialize_value
@@ -663,18 +666,32 @@ def _remove_characters_xml_forbids(root: Element) -> bool:
     return removed
 
 
-def _left_out_message(left_out: dict[str, int]) -> str:
+def _describe_kinds(table_counts: Mapping[str, int]) -> str:
     counts = dict.fromkeys(
         (*RECORD_KINDS.values(), OST_EXPORTER_LABEL_OTHER_RECORDS), 0
     )
-    for table, count in left_out.items():
+    for table, count in table_counts.items():
         counts[RECORD_KINDS.get(table, OST_EXPORTER_LABEL_OTHER_RECORDS)] += count
-    kinds = ", ".join(f"{kind} ({count})" for kind, count in counts.items() if count)
+    return ", ".join(f"{kind} ({count})" for kind, count in counts.items() if count)
+
+
+def _left_out_message(left_out: Mapping[str, int]) -> str:
+    kinds = _describe_kinds(left_out)
     item_count = sum(left_out.values())
     if item_count == 1:
         return OST_EXPORTER_MESSAGE_ITEM_WAS_LEFT_OUT_OF_THE_FILE.format(kinds=kinds)
     return OST_EXPORTER_MESSAGE_ITEMS_WERE_LEFT_OUT_OF_THE_FILE.format(
         item_count=item_count, kinds=kinds
+    )
+
+
+def _cleared_links_message(cleared_links: Mapping[str, int]) -> str:
+    kinds = _describe_kinds(cleared_links)
+    link_count = sum(cleared_links.values())
+    if link_count == 1:
+        return OST_EXPORTER_MESSAGE_LINK_WAS_REMOVED_FROM_THE_FILE.format(kinds=kinds)
+    return OST_EXPORTER_MESSAGE_LINKS_WERE_REMOVED_FROM_THE_FILE.format(
+        link_count=link_count, kinds=kinds
     )
 
 
@@ -839,9 +856,10 @@ class OstExporter:
         on_progress: ExportProgressCallback | None = None,
     ) -> ExportResultDto:
         source_data = raw_data
+        cleared_links: Counter[str] = Counter()
         try:
             try:
-                raw_data = prepare_raw_bid_data_for_export(raw_data)
+                raw_data = prepare_raw_bid_data_for_export(raw_data, cleared_links)
             except ValueError as exc:
                 _log_rejected_export(output_path, exc)
                 return _invalid_references_result()
@@ -853,7 +871,7 @@ class OstExporter:
                     format_integrity_issues(integrity_issues),
                 )
                 return _invalid_references_result()
-            warnings = []
+            missing_data_messages = []
             left_out = count_rows_left_out_of_export(source_data, raw_data)
             if left_out:
                 logger.warning(
@@ -861,7 +879,15 @@ class OstExporter:
                     output_path,
                     left_out,
                 )
-                warnings.append(_left_out_message(left_out))
+                missing_data_messages.append(_left_out_message(left_out))
+            if cleared_links:
+                logger.warning(
+                    "OST export cleared links to missing rows: %s", dict(cleared_links)
+                )
+                missing_data_messages.append(_cleared_links_message(cleared_links))
+            warnings = (
+                [" ".join(missing_data_messages)] if missing_data_messages else []
+            )
             root = Element("XML_ROOT")
             SubElement(root, "OST", Version="3.2.0")
             bid_row = _normalize_column_names(_normalize_nulls(raw_data.bid_row))

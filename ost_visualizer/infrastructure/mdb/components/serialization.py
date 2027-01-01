@@ -10,14 +10,13 @@ from ...database.annotation_storage import ANNOTATION_TYPE_BY_TABLE
 
 POSITION_TEXT_ENCODING = "latin-1"
 TEXT_BLOB_ENCODING = "utf-8"
-NOTE_BLOB_COLUMNS = (
+WINDOWS_1252_BLOB_COLUMNS = (
     ("Bids", "Notes"),
     ("BidConditions", "Notes"),
     ("BidZones", "Notes"),
     ("BidComments", "Comment"),
-)
-WINDOWS_1252_BLOB_COLUMNS = frozenset(
-    {("BidTexts", "Name"), ("BidCallOuts", "Name"), *NOTE_BLOB_COLUMNS}
+    ("BidTexts", "Name"),
+    ("BidCallOuts", "Name"),
 )
 TEXT_POSITION_TABLES: frozenset[str] = frozenset(
     {

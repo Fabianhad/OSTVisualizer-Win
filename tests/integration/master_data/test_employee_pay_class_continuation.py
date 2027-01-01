@@ -1,18 +1,26 @@
 import os
+import sys
 import unittest
 from unittest.mock import patch
 
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import delete
 
-from ost_visualizer.domain.entities.employee import PayClass
+from ost_visualizer.domain.entities.employee import Employee, PayClass
 from ost_visualizer.presentation.dialogs.employee_detail_dialog import (
     EmployeeDetailDialog,
+)
+from ost_visualizer.presentation.dialogs.employees_dialog import (
+    EmployeesDialog,
+    EmployeesDialogSources,
 )
 from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
     PayrollClassListDialog,
 )
 from ost_visualizer.presentation.dtos.employee_edit_dtos import EmployeeRecord
+from ost_visualizer.shared.texts import (
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+)
 from tests.helpers.workspace_state import make_workspace_state_model
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -22,6 +30,9 @@ from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
     _app as _master_data_support__app,
 )
+
+_DETAIL = "ost_visualizer.presentation.dialogs.employee_detail_dialog"
+_PICKER = "ost_visualizer.presentation.utils.dialog"
 
 
 class EmployeeNestedContinuationTests(unittest.TestCase):
@@ -220,6 +231,166 @@ class EmployeePayClassSaveWorkflowTests(unittest.TestCase):
                     parent.close()
                     parent.cleanup()
                     parent.deleteLater()
+
+    def test_an_uncertain_pay_class_is_found_again_instead_of_stored_twice(self):
+        stored = [PayClass("pay-a", "Regular")]
+        readable = []
+
+        def save(changes):
+            stored.extend(
+                PayClass(f"pay-{len(stored)}", row["name"]) for row in changes["new"]
+            )
+            raise RuntimeError(
+                UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
+            )
+
+        parent = EmployeesDialog(
+            _master_data_support_FakeIconProvider(),
+            make_workspace_state_model(),
+            employees=[
+                Employee("1", "1", "Ava", "Lee", pay_class_uid="pay-a"),
+            ],
+            pay_classes=list(stored),
+            sources=EmployeesDialogSources(
+                pay_classes_save_fn=save,
+                reload_employees_fn=lambda: ([], list(stored)) if readable else None,
+            ),
+        )
+        self.addCleanup(delete, parent)
+        self.addCleanup(parent.cleanup)
+        opened = []
+
+        def add_a_class(picker):
+            opened.append([pc.name for pc in picker.get_result().items])
+            picker._on_new_with_name("Night")
+            picker.show()
+            picker.btn_select.click()
+            self.assertFalse(picker.isVisible())
+            return picker.result()
+
+        def use_the_class(detail):
+            detail.show()
+            readable.append(True)
+            detail._btn_pay_class_picker.click()
+            readable.clear()
+            self.assertTrue(detail.isVisible())
+            self.assertEqual(detail.combo_pay_class.currentData(), "pay-a")
+            detail.edit_first_name.setText("Mia")
+            detail.combo_pay_class.setEditText("Night")
+            detail.btn_ok.click()
+            detail._btn_pay_class_picker.click()
+            self.assertTrue(detail.isVisible())
+            self.assertEqual(detail.combo_pay_class.currentText(), "Night")
+            readable.append(True)
+            detail.btn_ok.click()
+            return detail.result()
+
+        parent.tree.setCurrentItem(parent.tree.topLevelItem(0))
+        with (
+            patch(f"{_PICKER}.show_warning") as warning,
+            patch(f"{_DETAIL}.show_warning") as unexpected,
+            patch(f"{_DETAIL}.confirm_not_found", return_value=False) as question,
+            patch.object(sys, "excepthook") as raised,
+            patch.object(PayrollClassListDialog, "exec", add_a_class),
+            patch.object(EmployeeDetailDialog, "exec", use_the_class),
+        ):
+            parent.btn_change.click()
+        raised.assert_not_called()
+        warning.assert_called_once()
+        unexpected.assert_not_called()
+        question.assert_not_called()
+        self.assertEqual(opened, [["Regular"]])
+        self.assertEqual([pc.name for pc in stored], ["Regular", "Night"])
+        (employee,) = parent.get_result().items
+        self.assertEqual(
+            (employee.first_name, employee.pay_class_uid), ("Mia", "pay-1")
+        )
+
+    def test_a_typed_choice_stays_when_another_class_is_deleted_in_the_list(self):
+        parent = EmployeeDetailDialog(
+            _master_data_support_FakeIconProvider(),
+            [EmployeeRecord("1", employee_no="1", pay_class_uid="pay-a")],
+            0,
+            make_workspace_state_model(),
+            pay_classes=[PayClass(f"pay-{n}", n) for n in ("a", "b", "c")],
+            pay_classes_save_fn=lambda _changes: {},
+        )
+        self.addCleanup(delete, parent)
+        self.addCleanup(parent.cleanup)
+        parent.combo_pay_class.setEditText("b")
+
+        def delete_another_one(picker):
+            picker.tree.setCurrentItem(picker.tree.topLevelItem(2))
+            with patch(
+                f"{_PICKER}.confirm_multi_delete", return_value=[("c", "pay-c")]
+            ):
+                picker.btn_delete.click()
+            picker.reject()
+            return picker.result()
+
+        with patch.object(PayrollClassListDialog, "exec", delete_another_one):
+            parent._btn_pay_class_picker.click()
+        self.assertEqual(parent.combo_pay_class.currentData(), "pay-b")
+
+    def test_an_unknown_typed_name_stays_when_a_class_is_deleted_in_the_list(self):
+        parent = EmployeeDetailDialog(
+            _master_data_support_FakeIconProvider(),
+            [EmployeeRecord("1", employee_no="1", pay_class_uid="pay-a")],
+            0,
+            make_workspace_state_model(),
+            pay_classes=[PayClass(f"pay-{n}", n) for n in ("a", "b")],
+            pay_classes_save_fn=lambda _changes: {},
+        )
+        self.addCleanup(delete, parent)
+        self.addCleanup(parent.cleanup)
+        parent.combo_pay_class.setEditText("Weekend")
+
+        def delete_another_one(picker):
+            picker.tree.setCurrentItem(picker.tree.topLevelItem(1))
+            with patch(
+                f"{_PICKER}.confirm_multi_delete", return_value=[("b", "pay-b")]
+            ):
+                picker.btn_delete.click()
+            picker.reject()
+            return picker.result()
+
+        with patch.object(PayrollClassListDialog, "exec", delete_another_one):
+            parent._btn_pay_class_picker.click()
+        self.assertEqual(parent.combo_pay_class.currentText(), "Weekend")
+
+    def test_a_choice_deleted_elsewhere_stays_on_the_previous_one_after_the_list(self):
+        parent = EmployeeDetailDialog(
+            _master_data_support_FakeIconProvider(),
+            [EmployeeRecord("1", employee_no="1", pay_class_uid="pay-a")],
+            0,
+            make_workspace_state_model(),
+            pay_classes=[PayClass(f"pay-{n}", n) for n in ("a", "b", "c")],
+            pay_classes_save_fn=lambda _changes: {},
+        )
+        self.addCleanup(delete, parent)
+        self.addCleanup(parent.cleanup)
+        parent.combo_pay_class.setCurrentIndex(1)
+
+        def delete_one_here_and_the_choice_elsewhere(picker):
+            picker.tree.setCurrentItem(picker.tree.topLevelItem(2))
+            with patch(
+                f"{_PICKER}.confirm_multi_delete", return_value=[("c", "pay-c")]
+            ):
+                picker.btn_delete.click()
+            parent.refresh_pay_classes([PayClass("pay-a", "a")])
+            picker.reject()
+            return picker.result()
+
+        with (
+            patch(f"{_DETAIL}.show_warning") as warning,
+            patch.object(
+                PayrollClassListDialog, "exec", delete_one_here_and_the_choice_elsewhere
+            ),
+        ):
+            parent._btn_pay_class_picker.click()
+            self.app.processEvents()
+        warning.assert_called_once()
+        self.assertEqual(parent.combo_pay_class.currentData(), "pay-a")
 
     def test_employee_pay_class_cancel_projects_only_committed_deletions(self):
         for asynchronous in (False, True):

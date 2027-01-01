@@ -89,12 +89,46 @@ TYPES_UNREAD = ("Condition Types", "The condition types could not be read.")
 TYPES_NOT_REFRESHED = (
     "Refresh Error",
     (
-        "The condition type was created and is shown in the list, but the rest of the "
+        "The condition type was created and added to the list, but the rest of the "
+        "list could not be refreshed."
+    ),
+)
+LAYERS_NOT_REFRESHED = (
+    "Refresh Error",
+    (
+        "The layer was created and added to the list, but the rest of the list could "
+        "not be refreshed."
+    ),
+)
+DEFAULT_LAYERS_NOT_REFRESHED = (
+    "Refresh Error",
+    (
+        "The default layer was created and added to the list, but the rest of the "
         "list could not be refreshed."
     ),
 )
 LAYERS_UNREAD = ("Layers", "The layers could not be read.")
 DEFAULT_LAYERS_UNREAD = ("Default Layers", "The layers could not be read.")
+STORED_ENTRY_GONE = {
+    "employees": [
+        (
+            "Cover Sheet",
+            (
+                "The chosen employee no longer exists. Check the estimator before you "
+                "click OK."
+            ),
+        )
+    ],
+    "job statuses": [
+        (
+            "Cover Sheet",
+            (
+                "The chosen job status no longer exists. Check the job status before "
+                "you click OK."
+            ),
+        )
+    ],
+}
 EDITOR_UNREAD = {
     "": "The layers could not be read.\nThe condition types could not be read.",
     "BidLayers": "The layers could not be read.",
@@ -255,10 +289,13 @@ class UnreadableListTestCase(unittest.TestCase):
             if self.uncertain:
                 raise DatabaseCommitError
             return WriteReloadResult(
-                value, write_success=True, reload_success=not self.file.in_use
+                value,
+                write_success=True,
+                reload_success=self.refreshed or not self.file.in_use,
             )
 
         self.uncertain = False
+        self.refreshed = False
         writes.save_condition_types_result.side_effect = lambda _file, changes: saved(
             {new["uid"]: self.store("CdnTypes", new["name"]) for new in changes["new"]}
         )
@@ -287,6 +324,13 @@ class UnreadableListTestCase(unittest.TestCase):
         item.setText(window.tree.columnCount() - 1, name)
         if window._pending_new_item is not None:
             window._remove_pending_new_item()
+
+    def add_unread(self, window, name, *, refreshed):
+        """Add an entry; the file goes out of reach before or after the refresh."""
+        self.refreshed = refreshed
+        with self.failing(""):
+            self.type_entry(window, name)
+        self.refreshed = False
 
     def layers_after_adding(self, save, refused, open_window):
         """Name, tick and place of each row once the list cannot be read again."""
@@ -387,6 +431,30 @@ class SavedEntryListTests(unittest.TestCase):
         self.assertEqual(entries.read(), ["stored"])
         self.assertIsNone(entries.read())
         told.assert_called_once_with()
+
+    def test_each_failed_reading_is_told_unless_the_last_message_covers_it(self):
+        answers = [None, None, None, None, None, ["stored"], None]
+        told = Mock()
+        entries = SavedEntryList(lambda: answers.pop(0), told, ["first"])
+        entries.note_told()
+        entries.keep(["first", "saved"])
+        for note, expected in (
+            (None, 0),
+            (entries.note_closed, 0),
+            (None, 1),
+            (entries.note_closed, 1),
+            (None, 2),
+        ):
+            if note is not None:
+                note()
+            self.assertEqual(entries.read(), ["first", "saved"])
+            self.assertEqual(told.call_count, expected)
+        entries.note_closed()
+        self.assertEqual(entries.read(), ["stored"])
+        entries.note_closed()
+        entries.keep(["stored", "saved"])
+        self.assertEqual(entries.read(), ["stored", "saved"])
+        self.assertEqual(told.call_count, 3)
 
 
 class UnreadableListsFromTheMenuTests(UnreadableListTestCase):
@@ -519,7 +587,21 @@ class UnreadableListsFromTheMenuTests(UnreadableListTestCase):
         with self.warnings() as warnings:
             self.open("open_condition_types_dialog", add_two)
         self.assertEqual(seen, [["Later", "Stored"], ["Later", "Stored", "Unseen"]])
-        self.assertEqual(warnings, [TYPES_NOT_REFRESHED, TYPES_UNREAD])
+        self.assertEqual(warnings, [TYPES_NOT_REFRESHED])
+
+    def test_condition_types_without_an_added_entry_tell_each_failed_reading(self):
+        rows = []
+
+        def lose_the_file(window):
+            for _attempt in range(2):
+                with self.failing(""):
+                    window._reload_items()
+                rows.append(self.rows(window))
+
+        with self.warnings() as warnings:
+            self.open("open_condition_types_dialog", lose_the_file)
+        self.assertEqual(rows, [[("1", "Stored")]] * 2)
+        self.assertEqual(warnings, [TYPES_UNREAD, TYPES_UNREAD])
 
     def test_a_type_saved_while_the_list_cannot_be_read_is_shown(self):
         with self.warnings():
@@ -539,6 +621,42 @@ class UnreadableListsFromTheMenuTests(UnreadableListTestCase):
                 lambda window: self.use_saved_entries(window, "BidLayers"),
             )
         self.assertEqual(self.shown, [(LayersDialog, 1)])
+
+    def test_one_added_entry_is_told_once_and_a_later_failure_again(self):
+        self.database.execute(
+            "INSERT INTO BidLayers VALUES (4, NULL, 'Shared', 1, -1, -1, 2)"
+        )
+        for opener, first, unread in (
+            ("open_condition_types_dialog", TYPES_NOT_REFRESHED, TYPES_UNREAD),
+            (
+                "open_default_layers_dialog",
+                DEFAULT_LAYERS_NOT_REFRESHED,
+                DEFAULT_LAYERS_UNREAD,
+            ),
+        ):
+            for refreshed in (False, True):
+                told = unread if refreshed else first
+                seen = []
+
+                def use(window, *, refreshed=refreshed, seen=seen):
+                    for name in ("Later", "Last"):
+                        self.add_unread(window, name, refreshed=refreshed)
+                        seen.append(len(warnings))
+                    with self.failing(""):
+                        window._reload_items()
+
+                with (
+                    self.subTest(opener=opener, refreshed=refreshed),
+                    self.warnings() as warnings,
+                ):
+                    self.open(opener, use)
+                    self.assertEqual(seen, [1, 2])
+                    self.assertEqual(warnings, [told, told, unread])
+                for table in ("CdnTypes", "BidLayers"):
+                    for name in ("Later", "Last"):
+                        self.database.execute(
+                            DELETE_BY_NAME.format(table=table), (name,)
+                        )
 
     def test_only_a_stored_default_layer_joins_an_unreadable_list_ticked(self):
         self.database.execute(
@@ -833,7 +951,7 @@ class UnreadableListsFromTheConditionEditorTests(UnreadableListTestCase):
             self.edit(lambda editor: self.open_types(editor, lose_the_file))
         self.assertEqual(self.shown, [1])
         self.assertEqual(rows, [2])
-        self.assertEqual(warnings, [TYPES_NOT_REFRESHED, TYPES_UNREAD])
+        self.assertEqual(warnings, [TYPES_NOT_REFRESHED])
 
     def test_a_type_saved_while_the_list_cannot_be_read_is_shown(self):
         during, failures = self.saved_entries("CdnTypes")
@@ -867,8 +985,84 @@ class UnreadableListsFromTheConditionEditorTests(UnreadableListTestCase):
         ):
             self.edit(use)
         self.assertEqual(sorted(names), [("1", "Stored"), ("2", "Later")])
-        self.assertEqual(warnings, [TYPES_NOT_REFRESHED, TYPES_UNREAD])
+        self.assertEqual(warnings, [TYPES_NOT_REFRESHED])
         self.writes.save_condition_types_result.assert_called_once()
+
+    def test_one_added_entry_is_told_once_also_when_its_window_closes(self):
+        for open_window, first, unread in (
+            (self.open_types, TYPES_NOT_REFRESHED, TYPES_UNREAD),
+            (self.open_layers, LAYERS_NOT_REFRESHED, LAYERS_UNREAD),
+        ):
+            for refreshed in (False, True):
+
+                def add(window, *, refreshed=refreshed):
+                    self.add_unread(window, "Later", refreshed=refreshed)
+                    self.file.in_use = True
+
+                def use(editor, *, open_window=open_window, add=add):
+                    open_window(editor, add)
+                    self.file.in_use = False
+
+                with (
+                    self.subTest(window=open_window.__name__, refreshed=refreshed),
+                    self.warnings() as warnings,
+                ):
+                    self.edit(use)
+                    self.assertEqual(warnings, [unread if refreshed else first])
+                for table in ("CdnTypes", "BidLayers"):
+                    self.database.execute(
+                        DELETE_BY_NAME.format(table=table), ("Later",)
+                    )
+
+    def test_a_later_failure_of_a_list_with_an_added_entry_is_told_again(self):
+        for open_window, first, unread in (
+            (self.open_types, TYPES_NOT_REFRESHED, TYPES_UNREAD),
+            (self.open_layers, LAYERS_NOT_REFRESHED, LAYERS_UNREAD),
+        ):
+
+            def add(window):
+                self.file.in_use = True
+                self.type_entry(window, "Later")
+
+            def change(window):
+                window._reload_items()
+
+            told = []
+
+            def use(editor, *, open_window=open_window, steps=(add, change), told=told):
+                add, change = steps
+                for during in (add, lambda _window: None, change):
+                    open_window(editor, during)
+                    told.append(len(warnings))
+                self.file.in_use = False
+
+            with (
+                self.subTest(window=open_window.__name__),
+                self.warnings() as warnings,
+            ):
+                self.edit(use)
+                self.assertEqual(warnings, [first, unread, unread, unread])
+                self.assertEqual(told, [1, 2, 4])
+
+    def test_a_typed_type_is_told_once_and_the_opened_list_again(self):
+        def use(editor):
+            self.file.in_use = True
+            editor._type_edit.setText("Later")
+            self.assertEqual(editor._resolve_condition_type_uid(), "2")
+            told.extend(warnings)
+            self.open_types(editor)
+            self.file.in_use = False
+
+        told = []
+        with (
+            self.warnings() as warnings,
+            patch.object(
+                edit_condition_dialog, "confirm_not_found", lambda *_a, **_k: True
+            ),
+        ):
+            self.edit(use)
+        self.assertEqual(told, [TYPES_NOT_REFRESHED])
+        self.assertEqual(warnings, [TYPES_NOT_REFRESHED, TYPES_UNREAD])
 
     def test_a_layer_saved_while_the_list_cannot_be_read_is_shown(self):
         during, failures = self.saved_entries("BidLayers")
@@ -988,11 +1182,12 @@ class UnreadableListsFromTheCoverSheetTests(UnreadableListTestCase):
     def test_a_window_opens_when_the_stored_list_is_really_empty(self):
         sheet = self.stored_sheet()
         for name, (button, window, table, _message) in SHEET_WINDOWS.items():
-            with self.fresh(window=name):
+            with self.fresh(window=name), self.warnings() as warnings:
                 self.database.execute(EMPTY_THE_TABLE.format(table=table))
                 self.open(sheet, button, window)
                 self.assertEqual(self.shown, [(window, 0)])
                 self.assertEqual(self.messages, [])
+                self.assertEqual(warnings, STORED_ENTRY_GONE.get(name, []))
 
     def test_the_sheet_keeps_its_lists_when_they_cannot_be_read_again(self):
         def lose_the_file(_child):

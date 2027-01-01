@@ -224,9 +224,10 @@ def _install_single_instance_handler(
                     return
                 try:
                     args = _project_file_args_from_payload(bytes(buffer))
-                except Exception:
+                except Exception as error:
                     logger.warning(
-                        "Ignoring malformed single-instance payload", exc_info=True
+                        "Ignoring malformed single-instance payload: %s",
+                        type(error).__name__,
                     )
                     return
                 if args.has_file_args:

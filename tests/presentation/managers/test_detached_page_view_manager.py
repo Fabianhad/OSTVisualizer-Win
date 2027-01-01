@@ -131,9 +131,9 @@ from ost_visualizer.presentation.texts import (
 )
 from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_MUTATION,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_IS_BEING_CLOSED_OR,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_WAS_CLOSED_BEFORE_THE,
 )
 from tests.helpers.raised import Raised, fail_with
 
@@ -947,6 +947,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
                 on_construct(manager, window)
             return window
 
+        manager._main_undo_service = None
         manager._window_factory = construct_window
         manager._annotation_write_service = None
         manager._write_service = None
@@ -1155,6 +1156,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             windows.append(_detached_support_FakeConstructedWindow(calls))
             return windows[-1]
 
+        manager._main_undo_service = None
         manager._window_factory = construct_window
         manager._annotation_write_service = None
         manager._write_service = None
@@ -1241,6 +1243,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             def close(self):
                 calls.append("close")
 
+        manager._main_undo_service = None
         manager._window_factory = lambda **_options: PartialWindow(calls)
         manager._annotation_write_service = None
         manager._write_service = None
@@ -1975,6 +1978,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager.parent_window = object()
         manager._color_service = object()
         manager._infrastructure_provider = object()
+        manager._main_undo_service = None
         manager._window_factory = object()
         manager._write_service = object()
         manager._annotation_write_service = object()
@@ -4556,23 +4560,28 @@ class DetachedPageViewManagerBidLockedRejectionTests(unittest.TestCase):
                 self.assertEqual(refreshes, ["refresh"])
                 self.assertEqual(published, [])
 
-    def test_a_cancelled_scale_is_told_without_the_internal_reason(self):
+    def test_a_cancelled_scale_is_told_with_the_real_reason(self):
         cancelled = MutationOutcomeStatus.CANCELLED_BEFORE_START
-        general = "Your change was not saved. The operation could not be completed."
         for status, options, told in (
             (
                 cancelled,
                 {
-                    "message": SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED
+                    "message": SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_WAS_CLOSED_BEFORE_THE
                 },
-                general,
+                (
+                    "Your change was not saved. The database was closed before the "
+                    "change was sent."
+                ),
             ),
             (
                 MutationOutcomeStatus.REJECTED,
                 {
-                    "message": SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_MUTATION
+                    "message": SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_IS_BEING_CLOSED_OR
                 },
-                general,
+                (
+                    "Your change was not saved. The database is being closed or "
+                    "reconnected."
+                ),
             ),
             (
                 cancelled,
@@ -4632,6 +4641,9 @@ class _WorldProjectData:
 
     def __init__(self, world):
         self._world = world
+
+    def find_settled_bid_guid(self, _bid_ref):
+        return "{world}"
 
     def get_current_bid_ref(self):
         return self._world.current_bid_ref
@@ -5484,6 +5496,18 @@ class DetachedWorldLifecycleTests(unittest.TestCase):
         self.assertIsNot(reopened, window)
         self.assertEqual(len(world.factory_calls), 2)
 
+    def test_an_uncertain_save_of_the_main_window_clears_an_opened_window(self):
+        world = _DetachedWorld(self)
+        main_history = UndoRedoService()
+        world.manager.set_main_undo_service(main_history)
+        world.open("p2")
+        history = world.manager._window_undo_service
+        history.push_local(lambda: True, lambda: True)
+        self.assertEqual(
+            main_history.clear_after_uncertain_save("other.mdb"), (False, True)
+        )
+        self.assertIs(history.can_undo(), False)
+
     def test_shutdown_releases_subscriptions_window_and_collaborators(self):
         world = _DetachedWorld(self)
         events = []
@@ -5494,6 +5518,7 @@ class DetachedWorldLifecycleTests(unittest.TestCase):
         remote_generation = manager._remote_update_generation
         undo_service = manager._window_undo_service
         self.assertIsNotNone(undo_service)
+        manager.set_main_undo_service(UndoRedoService())
         manager.shutdown()
         self.assertEqual(events, [False])
         self.assertTrue(window._is_closing)
@@ -5518,6 +5543,7 @@ class DetachedWorldLifecycleTests(unittest.TestCase):
             "_write_service",
             "_annotation_write_service",
             "_saved_window_state_provider",
+            "_main_undo_service",
             "_remote_plan_pipeline",
             "_refresh_signaler",
         ):
@@ -7119,6 +7145,7 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
             _remote_surface_id="detached:x",
             _lifecycle_generation=3,
             _window=None,
+            _main_undo_service=None,
             _window_undo_service=None,
             logger=logging.getLogger("test.detached_create_defaults"),
             _collect_pages_with_takeoffs=lambda _ref: set(),
@@ -7208,6 +7235,7 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
             _remote_surface_id="detached:x",
             _lifecycle_generation=0,
             _window=None,
+            _main_undo_service=None,
             _window_undo_service=None,
             logger=logging.getLogger("test.detached_create_failure"),
             _collect_pages_with_takeoffs=lambda _ref: set(),

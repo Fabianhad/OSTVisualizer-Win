@@ -1310,6 +1310,31 @@ class UnreadConditionFoldersTests(ProposalTestCase):
         ):
             self.assertEqual(self.apply(uid), "pending_approval")
 
+    def failed(self, code):
+        uid = self.proposed()
+        self.apply(uid)
+        self.store.approve(uid, confirmed_outlines=("t1",))
+        self.store.mark_failed(uid, code)
+        return self.service_m1b.apply_changeset(uid)
+
+    def test_a_change_that_failed_on_unread_folders_says_so_and_stays_failed(self):
+        result = self.failed("condition_folders_unreadable")
+        self.assertEqual(
+            (result["status"], result["data"]["status"]), ("failed", "failed")
+        )
+        self.assertEqual(
+            result["data"]["message"],
+            "The condition folders could not be read, so nothing was written. Open "
+            "the bid again in OST Visualizer, then propose the change again.",
+        )
+
+    def test_a_change_that_failed_for_another_reason_only_says_failed(self):
+        for code in ("", "apply_failed", "locked_bid", "uncertain_save"):
+            with self.subTest(code):
+                result = self.failed(code)
+                self.assertEqual(result["status"], "failed")
+                self.assertNotIn("message", result["data"])
+
     def test_unread_folders_of_another_bid_or_database_refuse_nothing(self):
         uid = self.proposed()
         self.project.folders_unread = True

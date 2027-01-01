@@ -5773,10 +5773,10 @@ class SceneControlPresentationTests(unittest.TestCase):
         host.set_view_window_visible = lambda _visible: None
         host.set_mesh_window_visible = lambda _visible: None
         renderer_services = renderers()
-        renderer_services.page_cache = PageCache()
+        renderer_services.page_cache = self.main_page_cache = PageCache()
         self.main_data = SharedPageData()
         self.main_state = PresentationUiState()
-        handler = Mock(spec=UIEventCoordinator)
+        handler = self.main_handler = Mock(spec=UIEventCoordinator)
         with patch(
             "ost_visualizer.presentation.builders.component_builder.PlanViewActionHandler"
         ):
@@ -5834,6 +5834,12 @@ class SceneControlPresentationTests(unittest.TestCase):
             if combo.isEditable()
         )
         return bundle, combo
+
+    def test_the_3d_takeoffs_read_drawing_sizes_from_the_cache_of_the_plan(self):
+        self._main_components()
+        self.main_handler.set_page_size_provider.assert_called_once_with(
+            self.main_page_cache
+        )
 
     def test_inactive_plan_reactivation_keeps_projected_page_state(self):
         bundle, zoom = self._main_components()

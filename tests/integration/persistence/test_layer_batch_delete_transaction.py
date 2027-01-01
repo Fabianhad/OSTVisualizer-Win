@@ -51,7 +51,9 @@ class LayerBatchDeleteTransactionTests(unittest.TestCase):
         self.writer = _TransactionWriter(self.db)
         service = ProjectWriteService.__new__(ProjectWriteService)
         service._project_data = SimpleNamespace(
-            get_current_bid_ref=lambda: BidRef("database", "7")
+            get_current_bid_ref=lambda: BidRef("database", "7"),
+            find_listed_name=lambda *_args, **_kwargs: None,
+            find_listed_file=lambda _path: None,
         )
         service._delete_layer = DeleteLayerUseCase(self.writer)
         service._mutation_executor = self.writer

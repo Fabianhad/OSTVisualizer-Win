@@ -201,11 +201,11 @@ def _remove_temp_tree(path: Path) -> None:
         shutil.rmtree(_cab_extract_output_dir(path))
     except FileNotFoundError:
         return
-    except Exception:
+    except Exception as error:
         logger.warning(
-            "Failed to remove temporary OSP extraction directory %s",
+            "Failed to remove temporary OSP extraction directory %s: %s",
             path,
-            exc_info=True,
+            type(error).__name__,
         )
 
 
@@ -255,12 +255,18 @@ def _log_corrupt_embedded_ost(osp_file_path: str, error: ET.ParseError) -> None:
     logger.error(
         "Cannot import OSP %s: embedded OST data is corrupt: %s",
         osp_file_path,
-        error,
+        type(error).__name__,
     )
 
 
 def _log_refused_osp(osp_file_path: str, error: Exception) -> None:
-    logger.error("Cannot import OSP %s: %s", osp_file_path, error)
+    logger.error("Cannot import OSP %s: %s", osp_file_path, type(error).__name__)
+
+
+def _log_unexpected_failure(osp_file_path: str, error: Exception) -> None:
+    logger.error(
+        "Unexpected OSP import failure: %s: %s", osp_file_path, type(error).__name__
+    )
 
 
 class OspImporter:
@@ -289,8 +295,8 @@ class OspImporter:
         except _TempFolderTooLongError as exc:
             _log_refused_osp(osp_file_path, exc)
             return _TEMP_FOLDER_TOO_LONG
-        except Exception:
-            logger.exception("Unexpected OSP import failure: %s", osp_file_path)
+        except Exception as exc:
+            _log_unexpected_failure(osp_file_path, exc)
             return IMPORT_FAILED_UNEXPECTEDLY
 
     def import_osp_mutation(
@@ -393,7 +399,6 @@ class OspImporter:
             logger.warning(
                 OSP_IMPORTER_LOG_OSP_IMPORT_COULD_NOT_RESOLVE_REFERENCED.format(
                     missing_path_count=len(missing_paths),
-                    first_missing_path=next(iter(missing_paths)),
                 )
             )
         return list(image_refs_by_original.values())

@@ -182,7 +182,8 @@ from ..utils.messagebox import (
     show_warning,
 )
 from ..utils.qt_lifecycle import delete_later_if_valid
-from ..utils.uncertain_save import is_uncertain_save
+from ..utils.saved_entry_list import nothing_to_note
+from ..utils.uncertain_save import is_uncertain_save, told_as_not_read_again
 from ..utils.windows import remove_minimize_maximize
 from ..visualization.assets.tower_crane_models import tower_crane_catalog
 from .condition_types_dialog import ConditionTypesDialog, ConditionTypesDialogCallbacks
@@ -335,9 +336,11 @@ class EditConditionDialogDependencies:
     condition_type_save_fn: object = None
     condition_type_save_async_fn: object = None
     condition_type_reload_fn: object = None
+    condition_type_list_closed_fn: Callable[[], None] = nothing_to_note
     condition_type_blocked_delete_uids_fn: object = None
     condition_type_delete_fn: object = None
     layer_reload_fn: object = None
+    layer_list_closed_fn: Callable[[], None] = nothing_to_note
     stored_layer_name_fn: Callable[[str], str] = _no_stored_layer_name
     layer_used_uids_fn: object = None
     layer_insert_fn: object = None
@@ -409,11 +412,13 @@ class EditConditionDialog(QtWidgets.QDialog):
         self._condition_type_save_fn = dependencies.condition_type_save_fn
         self._condition_type_save_async_fn = dependencies.condition_type_save_async_fn
         self._condition_type_reload_fn = dependencies.condition_type_reload_fn
+        self._condition_type_list_closed_fn = dependencies.condition_type_list_closed_fn
         self._condition_type_blocked_delete_uids_fn = (
             dependencies.condition_type_blocked_delete_uids_fn
         )
         self._condition_type_delete_fn = dependencies.condition_type_delete_fn
         self._layer_reload_fn = dependencies.layer_reload_fn
+        self._layer_list_closed_fn = dependencies.layer_list_closed_fn
         self._stored_layer_name_fn = dependencies.stored_layer_name_fn
         self._layer_used_uids_fn = dependencies.layer_used_uids_fn
         self._layer_insert_fn = dependencies.layer_insert_fn
@@ -1268,14 +1273,15 @@ class EditConditionDialog(QtWidgets.QDialog):
             else cond.cdn_type_name
         )
 
-    def _read_condition_types(self) -> bool:
+    def _read_condition_types(self, failure: BaseException | None = None) -> bool:
         values = self._condition_type_reload_fn()
         if values is None:
-            show_warning(
-                self,
-                EDIT_CONDITION_DIALOG_TITLE_CONDITION_TYPES,
-                UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ,
-            )
+            if not told_as_not_read_again(failure):
+                show_warning(
+                    self,
+                    EDIT_CONDITION_DIALOG_TITLE_CONDITION_TYPES,
+                    UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ,
+                )
             return False
         self._cdn_types = {cdn.uid: cdn for cdn in values}
         return True
@@ -1322,7 +1328,8 @@ class EditConditionDialog(QtWidgets.QDialog):
             if not self._nested_result_is_current(condition) or not isValid(dialog):
                 return
             accepted = result == QtWidgets.QDialog.DialogCode.Accepted
-            self._reload_condition_types()
+            self._condition_type_list_closed_fn()
+            self._read_condition_types(dialog.closing_failure())
             if accepted:
                 self._show_type(dialog.selected_uid() or None, dialog.selected_name())
         finally:
@@ -1352,7 +1359,7 @@ class EditConditionDialog(QtWidgets.QDialog):
                 exc,
             )
             if is_uncertain_save(exc):
-                self._reload_condition_types()
+                self._read_condition_types(exc)
             return None
         created_uid = result.get(temp_uid) if result else None
         self._reload_condition_types()
@@ -1487,6 +1494,7 @@ class EditConditionDialog(QtWidgets.QDialog):
             if not self._nested_result_is_current(condition) or not isValid(dialog):
                 return
             accepted = result == QtWidgets.QDialog.DialogCode.Accepted
+            self._layer_list_closed_fn()
             self._reload_layers()
             if accepted:
                 self._show_layer(dialog.selected_uid(), dialog.selected_name())

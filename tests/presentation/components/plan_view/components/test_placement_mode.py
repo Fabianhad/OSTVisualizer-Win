@@ -907,7 +907,7 @@ class SnapSegmentCacheTests(unittest.TestCase):
         harness = _snap_support_PlacementHarness()
         move = harness._pdf_intelligence_point_to_page_point
         page = harness._current_page
-        page.overlay_frame = lambda: SimpleNamespace(
+        page.overlay_frame = lambda _size: SimpleNamespace(
             overlay_rect_page_points=lambda: (5.0, 7.0, 20.0, 30.0)
         )
         self.assertEqual(move("main", 3.0, 4.0, 10.0, 10.0), (3.0, 4.0))
@@ -943,6 +943,27 @@ class SnapSegmentCacheTests(unittest.TestCase):
                     harness._pdf_snap_source().overlay_rect,
                     (75.0, 37.5, 1500.0, 750.0),
                 )
+
+    def test_overlay_points_are_found_on_a_page_without_a_stored_size(self):
+        harness = _snap_support_PlacementHarness()
+        harness._pdf_snap_cache_key = lambda: "key"
+        harness._pdf_intelligence_source = lambda: ("overlay", "overlay.pdf", 0)
+        harness._pdf_width_pts, harness._pdf_height_pts = 3024.0, 2160.0
+        harness._current_page = Page(
+            uid="page",
+            name="Page",
+            image_path="drawing.pdf",
+            scale_factor1=0.125,
+            scale_factor2=12.0,
+            overlay_rect=(100.0, 50.0, 2000.0, 1000.0),
+        )
+        point = harness._pdf_intelligence_point_to_page_point(
+            "overlay", 10.0, 5.0, 100.0, 50.0
+        )
+        self.assertEqual(point, (225.0, 112.5))
+        self.assertEqual(
+            harness._pdf_snap_source().overlay_rect, (75.0, 37.5, 1500.0, 750.0)
+        )
 
     def test_the_pdf_source_takes_its_size_from_the_shown_page_first(self):
         harness = _snap_support_PlacementHarness()

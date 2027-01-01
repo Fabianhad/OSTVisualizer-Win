@@ -495,6 +495,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             or database_id != self._master_data_database_id
         ):
             return
+        gone_messages = []
         if {"employees", "pay_classes"}.intersection(
             families
         ) and self._read_employees_again():
@@ -505,20 +506,28 @@ class CoverSheetDialog(QtWidgets.QDialog):
                     )
                 else:
                     self._active_sub_dialog.refresh_pay_classes(self.data.pay_classes)
-            self._refresh_master_combo(
-                self.combo_estimator,
-                self._estimator_items(),
-                self.data.estimator_uid,
-                COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_EMPLOYEE_NO_LONGER_EXISTS,
-            )
+            if self._refresh_master_combo(
+                self.combo_estimator, self._estimator_items(), self.data.estimator_uid
+            ):
+                gone_messages.append(
+                    COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_EMPLOYEE_NO_LONGER_EXISTS
+                )
         if "job_statuses" in families and self._read_job_statuses_again():
-            self._refresh_master_combo(
+            if isinstance(self._active_sub_dialog, JobStatusesDialog):
+                self._active_sub_dialog.refresh_job_statuses(self.data.job_statuses)
+            if self._refresh_master_combo(
                 self.combo_job_status,
                 self._job_status_items(),
                 self.data.job_status_uid,
-                COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_JOB_STATUS_NO_LONGER_EXISTS,
-            )
+            ):
+                gone_messages.append(
+                    COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_JOB_STATUS_NO_LONGER_EXISTS
+                )
             self._on_job_status_changed()
+        if gone_messages:
+            QtCore.QTimer.singleShot(
+                0, self, lambda: self._tell_choice_gone("\n\n".join(gone_messages))
+            )
 
     def _read_employees_again(self) -> bool:
         reloaded = self._reload_employees_fn() if self._reload_employees_fn else None
@@ -562,22 +571,30 @@ class CoverSheetDialog(QtWidgets.QDialog):
         label = COVER_SHEET_DIALOG_ITEM_UNKNOWN.format(uid=stored_uid)
         return [*items, (label, stored_uid)]
 
-    def _refresh_master_combo(self, combo, items, stored_uid, gone_message) -> None:
+    @staticmethod
+    def _shows_missing_entry(combo: QtWidgets.QComboBox) -> bool:
+        return combo.itemText(
+            combo.currentIndex()
+        ) == COVER_SHEET_DIALOG_ITEM_UNKNOWN.format(uid=combo.currentData())
+
+    def _refresh_master_combo(self, combo, items, stored_uid) -> bool:
         if items == [
             (combo.itemText(i), combo.itemData(i)) for i in range(combo.count())
         ]:
-            return
+            return False
         uid = str(combo.currentData() or "")
         draft = self._combo_draft_text(combo)
+        was_missing = self._shows_missing_entry(combo)
         self._replace_combo_items(combo, items)
-        if not self._select_combo_uid(combo, uid) and uid:
+        matched = self._select_combo_uid(combo, uid)
+        if not matched and uid:
             self._select_combo_uid(combo, str(stored_uid))
-            if draft is None:
-                QtCore.QTimer.singleShot(
-                    0, self, lambda: self._tell_choice_gone(gone_message)
-                )
         if draft is not None:
             combo.setEditText(draft)
+            return False
+        return bool(uid) and (
+            not matched or (self._shows_missing_entry(combo) and not was_missing)
+        )
 
     def _setup_ui(self) -> None:
         self.setWindowTitle(
@@ -1659,9 +1676,11 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 not self._read_job_statuses_again()
                 and self._reload_job_statuses_fn is not None
             )
+            opened_uid = str(current_uid)
             current_uid = self.combo_job_status.currentData() or ""
-            if not accepted:
+            if selected_uid == opened_uid:
                 selected_uid = str(current_uid)
+            was_missing = self._shows_missing_entry(self.combo_job_status)
             self._replace_combo_items(
                 self.combo_job_status,
                 self._job_status_items(),
@@ -1673,17 +1692,17 @@ class CoverSheetDialog(QtWidgets.QDialog):
             keeps_draft = draft_text is not None and (
                 not accepted or (list_unread and not matched)
             )
-            choice_gone = (
-                not matched
-                and self._fall_back_to_previous(
+            entry_gone = (
+                self._shows_missing_entry(self.combo_job_status) and not was_missing
+                if matched
+                else self._fall_back_to_previous(
                     self.combo_job_status,
                     str(current_uid),
                     str(self.data.job_status_uid),
                     list_unread=list_unread,
                 )
-                and bool(selected_uid)
-                and not keeps_draft
             )
+            choice_gone = entry_gone and bool(selected_uid) and not keeps_draft
             if keeps_draft:
                 self.combo_job_status.setEditText(draft_text)
             self._on_job_status_changed()
@@ -1734,6 +1753,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
                     told,
                 ),
                 pay_classes_save_async_fn=self._save_pay_classes_async_fn,
+                reload_employees_fn=self._reload_employees_fn,
             ),
             pay_classes=self.data.pay_classes,
             initial_first_name=initial_first_name,
@@ -1753,9 +1773,11 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 not self._read_employees_again()
                 and self._reload_employees_fn is not None
             )
+            opened_uid = str(current_uid)
             current_uid = self.combo_estimator.currentData() or ""
-            if not accepted:
+            if selected_uid == opened_uid:
                 selected_uid = str(current_uid)
+            was_missing = self._shows_missing_entry(self.combo_estimator)
             self._replace_combo_items(
                 self.combo_estimator,
                 self._estimator_items(),
@@ -1767,17 +1789,17 @@ class CoverSheetDialog(QtWidgets.QDialog):
             keeps_draft = draft_text is not None and (
                 not accepted or (list_unread and not matched)
             )
-            choice_gone = (
-                not matched
-                and self._fall_back_to_previous(
+            entry_gone = (
+                self._shows_missing_entry(self.combo_estimator) and not was_missing
+                if matched
+                else self._fall_back_to_previous(
                     self.combo_estimator,
                     str(current_uid),
                     str(self.data.estimator_uid),
                     list_unread=list_unread,
                 )
-                and bool(selected_uid)
-                and not keeps_draft
             )
+            choice_gone = entry_gone and bool(selected_uid) and not keeps_draft
             if keeps_draft:
                 self.combo_estimator.setEditText(draft_text)
         finally:

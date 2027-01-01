@@ -58,9 +58,9 @@ class PdfElevationCalloutTests(unittest.TestCase):
             "view_scale": 2.0,
         }
 
-    def test_native_textbox_pipeline_writes_all_four_callout_lines(self):
+    def collect_callouts(self, *takeoffs):
         _polygons, callouts = self.exporter._collect_takeoffs(
-            [self.takeoff],
+            takeoffs,
             {self.condition.uid: self.condition},
             self.page_info,
             inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
@@ -69,6 +69,22 @@ class PdfElevationCalloutTests(unittest.TestCase):
             elevation_callout_color="#ff0033",
         )
         self.assertEqual(len(callouts), 1)
+        return callouts
+
+    def test_a_hole_is_left_out_of_the_cubic_yards(self):
+        hole = _elevation_support__area_takeoff(
+            uid="hole-1",
+            parent_uid=self.takeoff.uid,
+            position=[275.0, 275.0, 325.0, 275.0, 325.0, 325.0, 275.0, 325.0],
+        )
+        (callout,) = self.collect_callouts(self.takeoff, hole)
+        self.assertEqual(
+            callout.content.split("\n"),
+            [*_elevation_support__EXPECTED_PDF_CALLOUT_LINES[:-1], "3.86 CY"],
+        )
+
+    def test_native_textbox_pipeline_writes_all_four_callout_lines(self):
+        callouts = self.collect_callouts(self.takeoff)
         page = ost_pdf_writer.PageExportData()
         page.is_blank = True
         page.page_width = 612.0

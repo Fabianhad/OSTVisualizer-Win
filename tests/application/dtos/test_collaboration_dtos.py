@@ -418,8 +418,6 @@ class ResourceRefContractTests(unittest.TestCase):
 
 
 class ApplicationLockOrderContractTests(unittest.TestCase):
-    """The one order every SQL application-lock transaction must follow (D1)."""
-
     def test_bid_resources_come_first_then_type_id_and_bid_identity(self):
         bid_three = ResourceRef("bid", "3", 3)
         bid_eight = ResourceRef("bid", "8", 8)
@@ -1280,9 +1278,6 @@ class PreviewUidContractTests(unittest.TestCase):
 
 
 class PagePositionScaleContractTests(unittest.TestCase):
-    """2026-12-24 (question 54): positions carry the page scale they were drawn
-    with; a request without one keeps the bytes it had before."""
-
     SCALES = (("20", 1.0, 48.0, ()),)
 
     def test_only_a_payload_with_scales_shows_them_in_its_wire_form(self):
@@ -1665,10 +1660,6 @@ class IdentityAndHashEdgeTests(unittest.TestCase):
 
 
 class MutationRejectionReasonContractTests(unittest.TestCase):
-    """Decision B2: a REJECTED outcome may carry the reason it was refused for
-    (today only bid_locked); every other outcome may not, mirroring the D4 rule
-    that a value exists only for COMMITTED."""
-
     def _builders(self):
         return (
             (
@@ -2085,8 +2076,6 @@ class CanonicalSetSeparatorOrderingTests(unittest.TestCase):
 
 
 class NonJsonNativePayloadValueTests(unittest.TestCase):
-    """Dates and decimals use the OST text form that every reader parses back."""
-
     BID_DATE = dt.datetime(2026, 11, 20, 8, 30, 0)
 
     def test_missing_bid_date_stays_json_null(self):
@@ -2193,11 +2182,6 @@ class LockHolderMessageTests(unittest.TestCase):
 
 
 class AppendOnlyCollectionTests(unittest.TestCase):
-    """2026-12-18: two users placing takeoffs or annotations in one bid each
-    change the bid's takeoff or annotation list, so checking that list's
-    version made the second placement stale. A placement or paste only adds
-    to those lists; every other write and every other list keeps its check."""
-
     def test_a_placement_or_paste_only_appends_to_the_plan_item_lists(self):
         takeoffs = ResourceRef("takeoffs_collection", "8", 8)
         annotations = ResourceRef("annotations_collection", "8", 8)

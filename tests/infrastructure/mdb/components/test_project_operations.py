@@ -9,6 +9,7 @@ from pathlib import Path
 import tests.helpers.mdb.schema_support as access
 from ost_visualizer.infrastructure.database.bid_owned_identity import (
     DuplicateBidOwnedUidError,
+    MissingBidOwnedUidError,
 )
 from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
@@ -134,11 +135,10 @@ class ProjectOperationsPersistenceTests(unittest.TestCase):
             "CREATE TABLE Bids (UID INTEGER, BidProjectUID INTEGER, OrigBidProjectUID INTEGER)"
         )
         conn.execute("INSERT INTO Bids VALUES (11, NULL, NULL)")
-        with self.assertLogs("test", level="ERROR") as logs:
-            self.assertFalse(
-                _SqliteMdbOps(conn).move_bids_to_project("malformed.mdb", ["11"], "99")
-            )
-        self.assertIn("BidProjects has no row for UID 99", logs.output[0])
+        with self.assertRaisesRegex(
+            MissingBidOwnedUidError, "BidProjects has no row for UID 99"
+        ):
+            _SqliteMdbOps(conn).move_bids_to_project("malformed.mdb", ["11"], "99")
         self.assertIsNone(
             conn.execute("SELECT BidProjectUID FROM Bids WHERE UID=11").fetchone()[0]
         )
@@ -154,13 +154,10 @@ class ProjectOperationsPersistenceTests(unittest.TestCase):
             "INSERT INTO BidProjects VALUES (?, ?)", ((1, "Deleted"), (2, "Active"))
         )
         conn.execute("INSERT INTO Bids VALUES (11, 2, NULL)")
-        with self.assertLogs("test", level="ERROR") as logs:
-            self.assertFalse(
-                _SqliteMdbOps(conn).move_bids_to_project(
-                    "malformed.mdb", ["11"], "1", "99"
-                )
-            )
-        self.assertIn("BidProjects has no row for UID 99", logs.output[0])
+        with self.assertRaisesRegex(
+            MissingBidOwnedUidError, "BidProjects has no row for UID 99"
+        ):
+            _SqliteMdbOps(conn).move_bids_to_project("malformed.mdb", ["11"], "1", "99")
         self.assertEqual(
             conn.execute(
                 "SELECT BidProjectUID, OrigBidProjectUID FROM Bids WHERE UID=11"
@@ -178,13 +175,10 @@ class ProjectOperationsPersistenceTests(unittest.TestCase):
             "INSERT INTO BidProjects VALUES (?, ?)", ((1, "Source"), (2, "Target"))
         )
         conn.execute("INSERT INTO Bids VALUES (11, 1, NULL)")
-        with self.assertLogs("test", level="ERROR") as logs:
-            self.assertFalse(
-                _SqliteMdbOps(conn).move_bids_to_project(
-                    "malformed.mdb", ["11", "99"], "2"
-                )
-            )
-        self.assertIn("Bids has no row for UID 99", logs.output[0])
+        with self.assertRaisesRegex(
+            MissingBidOwnedUidError, "Bids has no row for UID 99"
+        ):
+            _SqliteMdbOps(conn).move_bids_to_project("malformed.mdb", ["11", "99"], "2")
         self.assertEqual(
             conn.execute("SELECT BidProjectUID FROM Bids WHERE UID=11").fetchone()[0],
             1,
@@ -454,10 +448,10 @@ class ProjectOperationContractTests(unittest.TestCase):
 
     def test_a_missing_destination_project_blocks_the_move(self):
         conn = _project_db()
-        with self.assertLogs("test", "ERROR"):
-            self.assertIs(
-                RealContractOps(conn).move_bids_to_project("x.mdb", ["10"], "99"), False
-            )
+        with self.assertRaisesRegex(
+            MissingBidOwnedUidError, "BidProjects has no row for UID 99"
+        ):
+            RealContractOps(conn).move_bids_to_project("x.mdb", ["10"], "99")
         self.assertEqual(_bids(conn, "UID, BidProjectUID"), [(10, None), (11, None)])
 
     def test_each_write_names_the_missing_column_it_needs(self):
@@ -831,16 +825,16 @@ class ProjectOperationsRealAccessTests(unittest.TestCase):
         )
         moved = detached | {101: (c, a), 104: (c, a)}
         expect(read()[1], moved, "after move")
-        expect(
-            writer.move_bids_to_project(source, ["102"], "999"),
-            False,
-            "move to absent project",
-        )
-        expect(
-            writer.move_bids_to_project(source, ["102", "998"], pc),
-            False,
-            "move absent bid",
-        )
+        for bids, project, missing in (
+            (["102"], "999", "BidProjects has no row for UID 999"),
+            (["102", "998"], pc, "Bids has no row for UID 998"),
+        ):
+            reason = ""
+            try:
+                writer.move_bids_to_project(source, bids, project)
+            except MissingBidOwnedUidError as error:
+                reason = str(error)
+            expect(reason.partition(";")[0], missing, "refused move")
         expect(read()[1], moved, "after refused moves")
         expect(writer.orphan_bids(source, ["101"]), True, "orphan")
         expect(read()[1], moved | {101: (None, a)}, "after orphan")
@@ -1039,12 +1033,10 @@ class ProjectOperationsLargeBatchTests(unittest.TestCase):
             [(uid, 901, None) for uid in batch if uid != _MISSING_BID_UID],
             [(901,), (902,)],
         )
-        with self.assertLogs("test", "ERROR") as logs:
-            self.assertIs(
-                RealContractOps(conn).move_bids_to_project("x.mdb", everyone, "902"),
-                False,
-            )
-        self.assertIn("Bids has no row for UID 110", logs.output[0])
+        with self.assertRaisesRegex(
+            MissingBidOwnedUidError, "Bids has no row for UID 110"
+        ):
+            RealContractOps(conn).move_bids_to_project("x.mdb", everyone, "902")
         self.assertEqual(
             conn.execute(
                 "SELECT COUNT(*) FROM Bids WHERE BidProjectUID = 901"

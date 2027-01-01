@@ -1,9 +1,11 @@
-"""Unloading a file whose page or layer setting cannot be saved (owner answers 245, 262):
-the real file handler, delayed saves, close guard and SQL coordinator."""
+"""Unloading a file whose page or layer setting cannot be saved (owner answers 245, 262),
+or whose changes wait for a reload of the database (owner answer 69): the real file
+handler, delayed saves, close guard and SQL coordinator."""
 
 import json
 import os
 import tempfile
+import threading
 import unittest
 from contextlib import nullcontext
 from functools import partial
@@ -16,7 +18,15 @@ from unittest.mock import Mock, patch
 from PySide6 import QtWidgets
 from shiboken6 import delete
 
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    MutationOutcomeStatus,
+    SynchronizationState,
+)
 from ost_visualizer.domain.aggregates.file_state_aggregate import FileStateAggregate
+from ost_visualizer.domain.entities.database_descriptor import (
+    DatabaseDescriptor,
+    SqlServerDatabaseLocation,
+)
 from ost_visualizer.domain.entities.file_state import FileEntry, FileState
 from ost_visualizer.infrastructure.persistence.repositories import json_repository_base
 from ost_visualizer.infrastructure.persistence.repositories.json_file_state_repository import (
@@ -65,6 +75,7 @@ class UnloadWithoutSettingsTests(sql_coordinator._SecondPassBase):
         self.unloaded, self.warnings, self.asked, self.shown = [], [], [], []
         self.answer = "Unload Anyway"
         self.unloads = True
+        self.while_asking = lambda: None
         self.handler = file_operation_handler.FileOperationHandler(
             None,
             None,
@@ -85,6 +96,12 @@ class UnloadWithoutSettingsTests(sql_coordinator._SecondPassBase):
 
         def press(box):
             self.asked.append(box.text())
+            self.while_asking()
+            self.box = (
+                sorted(button.text() for button in box.buttons()),
+                box.defaultButton().text(),
+                box.escapeButton().text(),
+            )
             [button] = [b for b in box.buttons() if b.text() == self.answer]
             button.click()
 
@@ -103,6 +120,10 @@ class UnloadWithoutSettingsTests(sql_coordinator._SecondPassBase):
     def unload_file(self, path):
         if self.unloads:
             self.unloaded.append(path)
+            self.coordinator._on_file_unloaded(path)
+            for thread in threading.enumerate():
+                if thread.name.startswith("SqlCollaborationDrain-"):
+                    thread.join(5)
         return self.unloads
 
     def invert_a_page(self, entry):
@@ -153,6 +174,239 @@ class UnloadWithoutSettingsTests(sql_coordinator._SecondPassBase):
             if stored.database_id == entry.database_id
         ]
         return stored.is_checked
+
+    def queue(self, label):
+        self.coordinator.queue_request(
+            sql_coordinator._placement_request(self.runtime.database_id, label),
+            lambda: sql_coordinator._committed_execution("501"),
+            self.results.append,
+        )
+
+    def reload_is_needed(self, *labels, setting=False):
+        """The changes with these labels, and a setting, wait for a reload."""
+        self.results = []
+        for label in labels:
+            self.queue(label)
+        if setting:
+            self.invert_a_page(self.sql)
+        self.saves.hold_file(self.sql.runtime_locator)
+        self.coordinator._request_committed_projection_recovery(
+            self.runtime.database_id, "The change could not be shown."
+        )
+        self.coordinator._settle_recovery_request(self.runtime)
+        self.assertEqual(self.sql_state(), SynchronizationState.RECONCILIATION_REQUIRED)
+
+    def sql_state(self):
+        return self.coordinator.status(self.runtime.database_id).state
+
+    def waiting(self):
+        return (
+            self.coordinator.writes_waiting_for_reconnect(),
+            self.saves.waiting_settings(self.sql.runtime_locator),
+        )
+
+    def drained(self):
+        ends = []
+        self.coordinator.drain_database_mutations_async(
+            self.runtime.database_id, lambda *end: ends.append(end)
+        )
+        return ends
+
+    def assert_kept_open(self, waiting):
+        self.assertEqual((self.unloaded, self.warnings), ([], []))
+        self.assertTrue(self.checked(self.sql))
+        self.assertFalse(self.handler._file_operation_pending)
+        self.assertEqual(self.waiting(), waiting)
+        self.assertEqual((self.results, self.saves.lost_settings()), ([], 0))
+
+    def test_a_needed_reload_is_named_and_offered_before_the_unload(self):
+        name = self.sql.descriptor.display_name
+        for labels, setting, question in (
+            (
+                ("a",),
+                False,
+                (
+                    f"1 change of {name} is waiting to be saved because the database must "
+                    "be reloaded first.\n\nReload keeps it open, reloads the database and "
+                    "then saves the change. Unload Anyway unloads it now and the change is "
+                    "not saved."
+                ),
+            ),
+            (
+                ("a", "b"),
+                True,
+                (
+                    f"4 changes of {name} are waiting to be saved because the database "
+                    "must be reloaded first.\n\nReload keeps it open, reloads the database "
+                    "and then saves the changes. Unload Anyway unloads it now and the "
+                    "changes are not saved."
+                ),
+            ),
+        ):
+            for answer, state in (
+                ("Reload", SynchronizationState.CONNECTING),
+                ("Cancel", SynchronizationState.RECONCILIATION_REQUIRED),
+            ):
+
+                def check(
+                    entry,
+                    leave,
+                    labels=labels,
+                    setting=setting,
+                    question=question,
+                    answer=answer,
+                    state=state,
+                ):
+                    self.reload_is_needed(*labels, setting=setting)
+                    self.answer = answer
+                    leave(entry)
+                    self.assertEqual(self.asked, [question])
+                    self.assertEqual(
+                        self.box,
+                        (["Cancel", "Reload", "Unload Anyway"], "Reload", "Cancel"),
+                    )
+                    self.assertEqual(self.sql_state(), state)
+                    self.assert_kept_open((len(labels), int(setting)))
+                    self.assertTrue(self.saves.holds_file(entry.runtime_locator))
+
+                with self.subTest(answer=answer, changes=len(labels)):
+                    self.for_each_file_and_way(check, files=("sql",))
+
+    def test_unload_anyway_gives_up_the_changes_that_wait_for_a_reload(self):
+        def check(entry, leave):
+            self.reload_is_needed("a", "b", setting=True)
+            with self.assertLogs("ost_visualizer", "WARNING") as logged:
+                leave(entry)
+            self.assertIn(
+                "Unloading with 4 changes not saved: the database was not reloaded",
+                "\n".join(logged.output),
+            )
+            self.assertEqual(len(self.asked), 1)
+            self.assertEqual(self.unloaded, [entry.runtime_locator])
+            self.assertFalse(self.checked(entry))
+            self.assertFalse(self.handler._file_operation_pending)
+            self.assertEqual((self.warnings, self.waiting()), ([], (0, 0)))
+            self.assertEqual(self.shown, ["stored page"])
+            self.assertEqual(self.sql_state(), SynchronizationState.STOPPED)
+            self.coordinator._reset_session(self.runtime)
+            self.assertEqual(
+                [result.outcome_status for result in self.results],
+                [MutationOutcomeStatus.CANCELLED_BEFORE_START] * 2,
+            )
+            self.assertEqual(self.drained(), [(True, "")])
+
+        self.for_each_file_and_way(check, files=("sql",))
+
+    def test_an_unload_anyway_that_fails_keeps_the_changes_waiting(self):
+        self.reload_is_needed("a", setting=True)
+        self.state.update_entries = Mock(side_effect=OSError("disk full"))
+        self.unload(self.sql)
+        self.assertEqual(len(self.warnings), 1)
+        self.warnings.clear()
+        self.assert_kept_open((1, 1))
+        self.answer = "Cancel"
+        self.unload(self.sql)
+        self.assertEqual(len(self.asked), 2)
+        self.assert_kept_open((1, 1))
+
+    def test_a_refused_unload_anyway_keeps_the_changes_waiting(self):
+        def check(entry, leave):
+            self.reload_is_needed("a", setting=True)
+            self.unloads = False
+            leave(entry)
+            self.assertEqual((len(self.asked), len(self.warnings)), (1, 1))
+            self.warnings.clear()
+            self.assert_kept_open((1, 1))
+
+        self.for_each_file_and_way(check, files=("sql",))
+
+    def test_a_change_made_after_the_answer_is_not_given_up(self):
+        other = FileEntry.for_descriptor(
+            DatabaseDescriptor.for_sql_server(
+                SqlServerDatabaseLocation(server="s2", database="SECOND"),
+                schema_version=1,
+            )
+        )
+        self.coordinator._registry.register(other.descriptor)
+        self.state.file_entries.append(other)
+        self.reload_is_needed("asked")
+        ends = []
+        with patch.object(
+            self.coordinator,
+            "drain_database_mutations_async",
+            lambda _database_id, callback: ends.append(callback),
+        ):
+            self.uncheck(self.sql, other)
+        self.assertEqual((len(self.asked), self.unloaded), (1, []))
+        self.assertTrue(self.coordinator.request_reload(self.runtime.database_id))
+        self.coordinator._settle_recovery_request(self.runtime)
+        self.queue("later")
+        self.assertEqual(self.waiting(), (2, 0))
+        [end] = ends
+        end(True, "")
+        self.assertCountEqual(
+            self.unloaded, [self.sql.runtime_locator, other.runtime_locator]
+        )
+        self.coordinator._reset_session(self.runtime)
+        self.assertEqual(len(self.results), 2)
+        [(saved, message)] = self.drained()
+        self.assertFalse(saved)
+        self.assertIn("1 change was not saved (placement).", message)
+
+    def test_changes_nobody_was_asked_about_are_not_given_up(self):
+        def show_state(state):
+            self.coordinator._capabilities.set_collaboration_state(
+                self.runtime.database_id, state
+            )
+
+        def needed_again(_path):
+            show_state(SynchronizationState.RECONCILIATION_REQUIRED)
+            return True
+
+        for answered_before in (False, True):
+
+            def check(entry, leave, answered_before=answered_before):
+                self.reload_is_needed("a")
+                if answered_before:
+                    with patch.object(
+                        self.state, "update_entries", side_effect=OSError("disk full")
+                    ):
+                        self.unload(entry)
+                    self.assertEqual((len(self.asked), len(self.warnings)), (1, 1))
+                show_state(SynchronizationState.CONNECTING)
+                with patch.object(self.saves, "flush_for_file", needed_again):
+                    leave(entry)
+                self.assertEqual(len(self.asked), int(answered_before))
+                self.assertEqual((self.unloaded, self.waiting()), ([], (1, 0)))
+                self.assertTrue(self.handler._file_operation_pending)
+
+            with self.subTest(answered_before=answered_before):
+                self.for_each_file_and_way(check, files=("sql",))
+
+    def test_changes_are_saved_when_the_reload_ran_while_asking(self):
+        def check(entry, leave):
+            self.reload_is_needed("a")
+
+            def reloaded():
+                self.coordinator.request_reload(self.runtime.database_id)
+
+            self.while_asking = reloaded
+            leave(entry)
+            self.assertEqual(len(self.asked), 1)
+            self.assertEqual((self.unloaded, self.warnings), ([], []))
+            self.assertEqual(self.waiting(), (1, 0))
+            self.assertTrue(self.handler._file_operation_pending)
+
+        self.for_each_file_and_way(check, files=("sql",))
+
+    def test_a_needed_reload_with_nothing_to_save_does_not_stop_the_unload(self):
+        def check(entry, leave):
+            self.reload_is_needed()
+            leave(entry)
+            self.assertEqual((self.asked, self.warnings), ([], []))
+            self.assertEqual(self.unloaded, [entry.runtime_locator])
+
+        self.for_each_file_and_way(check, files=("sql",))
 
     def test_unload_anyway_loses_the_setting_and_logs_its_kind(self):
         def check(entry, leave):

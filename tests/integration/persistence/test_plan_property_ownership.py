@@ -79,6 +79,8 @@ class PlanPropertyOwnershipTests(unittest.TestCase):
         self.service._project_data = SimpleNamespace(
             get_current_bid_ref=lambda: BidRef("database.mdb", "7"),
             get_all_takeoffs=self.takeoffs,
+            find_listed_name=lambda *_args, **_kwargs: None,
+            find_listed_file=lambda _path: None,
         )
         self.service._mutation_executor = SimpleNamespace(
             verify_plan_items_exist=lambda *args, **kwargs: (

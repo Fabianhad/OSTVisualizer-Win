@@ -126,6 +126,9 @@ class _ConcurrencyTokens:
                 saved = replace(item, expected=versions[item.resource])
                 self.own_saves[(database_id, item)] = saved
 
+    def keep_unanswered_checks(self, _database_id, _operation_id, _checked):
+        pass
+
     def after_own_saves(self, database_id, versions):
         followed = []
         for item in versions:

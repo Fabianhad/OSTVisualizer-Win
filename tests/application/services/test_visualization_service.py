@@ -3,7 +3,7 @@ import threading
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from ost_visualizer.application.dtos.mesh_geometry_dto import (
     MeshGeometry,
@@ -12,6 +12,9 @@ from ost_visualizer.application.dtos.mesh_geometry_dto import (
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_event_bus import IEventBus
 from ost_visualizer.application.interfaces.i_mesh_generator import IMeshGenerator
+from ost_visualizer.application.interfaces.i_page_size_provider import (
+    IPageSizeProvider,
+)
 from ost_visualizer.application.interfaces.i_visualization_provider import (
     IVisualizationProvider,
 )
@@ -431,6 +434,42 @@ class VisualizationServiceLifecycleTests(unittest.TestCase):
             },
             {"p1": (0.25, 48.0), "p2": (1.0, 1.0)},
         )
+
+    def test_only_a_pdf_drawing_gives_a_page_without_a_stored_size_its_size(self):
+        service, data, _provider, generator, notifier, _monitor, _bus = (
+            self._live_service()
+        )
+        sizes = Mock(spec=IPageSizeProvider)
+        sizes.get_page_size.return_value = (3024.0, 2160.0)
+        service.set_page_size_provider(sizes)
+        pages = {}
+        for uid, image_path, width, height in (
+            ("pdf", "a.pdf", 0.0, 0.0),
+            ("pdf without a height", "a.pdf", 9.0, 0.0),
+            ("pdf with a size", "a.pdf", 9.0, 8.0),
+            ("scan", "a.tif", 0.0, 0.0),
+            ("no drawing", None, 0.0, 0.0),
+        ):
+            pages[uid] = page = _page(uid)
+            page.image_path = image_path
+            page.page_index = 3
+            page.width_pts, page.height_pts = width, height
+        data.get_page.side_effect = pages.get
+        service.refresh_mesh_view(list(pages))
+        notifier.deliver_scene()
+        page_infos = generator.generate_meshes.call_args.kwargs["page_infos"]
+        self.assertEqual(
+            {uid: (info["width"], info["height"]) for uid, info in page_infos.items()},
+            {
+                "pdf": (3024.0, 2160.0),
+                "pdf without a height": (3024.0, 2160.0),
+                "pdf with a size": (9.0, 8.0),
+                "scan": (0.0, 0.0),
+                "no drawing": (0.0, 0.0),
+            },
+        )
+        self.assertEqual(sizes.get_page_size.call_args_list, [call("a.pdf", 3)] * 2)
+        self.assertEqual((pages["pdf"].width_pts, pages["pdf"].height_pts), (0.0, 0.0))
 
     def test_a_companion_commit_reloads_the_database_and_reports_the_refresh(self):
         service, _data, _provider, _generator, notifier, monitor, bus = (

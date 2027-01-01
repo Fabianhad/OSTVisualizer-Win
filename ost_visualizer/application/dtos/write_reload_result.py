@@ -9,6 +9,7 @@ class WriteReloadResult:
     failure_reason: str | None = None
     blocked_uids: list[str] = field(default_factory=list)
     user_message: str = field(default="", repr=False)
+    notes_left_out: int = field(default=0, repr=False)
 
     @property
     def success(self) -> bool:

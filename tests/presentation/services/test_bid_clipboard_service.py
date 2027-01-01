@@ -174,3 +174,52 @@ class BidClipboardReconcileTests(unittest.TestCase):
         )
         self.assertTrue(clipboard.reconcile(hierarchy))
         self.assertEqual(clipboard.bid_refs, [self.SECOND])
+
+    @staticmethod
+    def _listed(guid):
+        return HierarchyData(
+            [
+                HierarchyFileEntry(
+                    file_path="C:\\jobs\\test.mdb",
+                    orphan_bids=[HierarchyBidInfo("bid-1", guid=guid)],
+                )
+            ]
+        )
+
+    def test_another_bid_with_the_same_number_is_dropped_and_can_be_copied(self):
+        clipboard = BidClipboardService()
+        clipboard.cut([self.FIRST])
+        self.assertFalse(clipboard.reconcile(self._listed("{A}")))
+        self.assertFalse(clipboard.reconcile(self._listed("{A}")))
+        self.assertTrue(clipboard.reconcile(self._listed("{B}")))
+        self.assertEqual(clipboard.bid_refs, [])
+        self.assertFalse(clipboard.is_cut)
+        clipboard.copy([self.FIRST])
+        self.assertFalse(clipboard.reconcile(self._listed("{B}")))
+        self.assertEqual(clipboard.bid_refs, [self.FIRST])
+
+    def test_a_bid_without_a_guid_is_kept(self):
+        clipboard = BidClipboardService()
+        clipboard.copy([self.FIRST])
+        for _reload in range(2):
+            self.assertFalse(clipboard.reconcile(self._listed("")))
+        self.assertEqual(clipboard.bid_refs, [self.FIRST])
+
+    def test_a_replaced_bid_without_a_guid_is_known_by_its_name(self):
+        def listed(guid, name):
+            hierarchy = self._listed(guid)
+            hierarchy.loaded_files[0].orphan_bids[0].name = name
+            return hierarchy
+
+        for before, after, kept in (
+            ("", "", False),
+            ("{A}", "", False),
+            ("", "{B}", False),
+            ("{A}", "{A}", True),
+        ):
+            with self.subTest(before=before, after=after):
+                clipboard = BidClipboardService()
+                clipboard.copy([self.FIRST])
+                clipboard.reconcile(listed(before, "Old"))
+                clipboard.reconcile(listed(after, "New"))
+                self.assertEqual(clipboard.bid_refs, [self.FIRST] if kept else [])

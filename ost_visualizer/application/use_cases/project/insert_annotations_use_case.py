@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Sequence
 
 from ...dtos.insert_annotation_spec_dto import InsertAnnotationSpec
 from ...dtos.paste_ref_remap_dto import PasteRefRemap
@@ -22,3 +23,8 @@ class InsertAnnotationsUseCase:
         return self._writer.insert_annotations(
             db_path, bid_uid, specs, ref_remap=ref_remap
         )
+
+    def with_existing_layers(
+        self, db_path: str, bid_uid: str, specs: Sequence[InsertAnnotationSpec]
+    ) -> list[InsertAnnotationSpec]:
+        return self._writer.with_existing_layers(db_path, bid_uid, specs)

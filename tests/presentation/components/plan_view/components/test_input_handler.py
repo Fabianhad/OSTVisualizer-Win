@@ -9397,6 +9397,12 @@ class InputHandlerMixinContextMenuActionTests(_CtrlDragFixture):
         )
         return view, overlay_action, original_action
 
+    def test_the_area_action_is_off_when_only_edits_are_not_allowed(self):
+        view = self._menu_view({"linear1"})
+        view._context_menu_action_state = lambda key: {"enabled": key != "delete"}
+        actions = self._run_menu(view)
+        self.assertFalse(actions["Assign to Current Area"].isEnabled())
+
     def test_overlay_menu_choice_triggers_image_mode_command_only_on_change(self):
         cases = (
             ("overlay", 0, True, "show_overlay_image"),
@@ -9932,6 +9938,17 @@ class PressLabelRoutingTests(_RealViewGestureFixture):
                 view.handle_annotation_place_press = lambda event: True
                 view.mousePressEvent(self._event(Qt.MouseButton.LeftButton))
                 self.assertEqual(self.label_queries, [])
+
+    def test_a_press_that_pastes_a_backout_never_looks_for_a_label(self):
+        view = self._label_view()
+        view._cursor_mode = CURSOR_MODE_PASTE_BACKOUT
+        presses = []
+        view._mouse_press_in_cursor_mode = lambda _event, position: (
+            presses.append(position) or True
+        )
+        view.mousePressEvent(self._event(Qt.MouseButton.LeftButton, pos=(5, 6)))
+        self.assertEqual(self.label_queries, [])
+        self.assertEqual(presses, [QtCore.QPoint(5, 6)])
 
     def test_rotate_handle_press_skips_label_lookup_but_other_presses_do_not(self):
         view = self._label_view()

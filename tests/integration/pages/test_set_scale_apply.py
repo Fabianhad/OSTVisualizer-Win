@@ -30,6 +30,7 @@ from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
 )
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ost_visualizer.application.dtos.page_write_errors import PageScaleRangeError
+from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_database_mutation_executor import (
     IMutationRecorder,
 )
@@ -143,7 +144,8 @@ class SetScaleRepeatedApplyTests(unittest.TestCase):
         self.service._event_bus = self.events
         self.service._reload_database = self._reload
         self.service._execute_database_mutation = (
-            lambda _db, _resources, operation, **_kw: SimpleNamespace(
+            lambda _db, _resources, operation, **_kw: DatabaseMutationResult(
+                operation_id="00000000-0000-4000-8000-000000000001",
                 outcome_status=MutationOutcomeStatus.COMMITTED,
                 value=operation(create_autospec(IMutationRecorder, instance=True)),
             )
@@ -1403,6 +1405,110 @@ class PlanActionsAcrossScaleChangesTests(unittest.TestCase):
             chance.choice((sessions.a, sessions.b)).store.go_offline(
                 chance.randrange(1, 8)
             )
+
+
+_SEVERAL_PAGES_SETTINGS = {
+    "scale": (_HALF, "SELECT ScaleFactor1, ScaleFactor2 FROM BidPages WHERE UID=?"),
+    "image_adjustments": (
+        (90, True, False, True, False),
+        "SELECT Rotation, FlipX, FlipY, Invert, Bitonal FROM BidPages WHERE UID=?",
+    ),
+}
+
+
+class SeveralPagesAtOnceTests(unittest.TestCase):
+    """Owner answer 68: Set Scale and Adjust Images for several pages leave out
+    only the pages another user changed, and each of them is named."""
+
+    def start(self):
+        logging.disable(logging.CRITICAL)
+        self.addCleanup(logging.disable, logging.NOTSET)
+        sessions = _TwoSessions()
+        self.addCleanup(sessions.close)
+        self.named = []
+        sessions.a.events.subscribe(
+            AppEvents.SYNCHRONIZATION_CONFLICT,
+            lambda resource_id="", **_event: self.named.append(resource_id),
+        )
+        return sessions
+
+    def change(self, client, kind, values, *pages):
+        answers = []
+        client.service.queue_page_settings(
+            client.database_id,
+            str(BID),
+            kind,
+            [[page, *values] for page in pages],
+            answers.append,
+        )
+        return answers
+
+    def stored(self, sessions, kind, page):
+        row = sessions.rows.connection.execute(
+            _SEVERAL_PAGES_SETTINGS[kind][1], (int(page),)
+        ).fetchone()
+        return tuple(abs(value or 0) for value in row)
+
+    def other_user_changes(self, sessions, kind, *pages):
+        values = {"scale": _QUARTER, "image_adjustments": (180, *[False] * 4)}[kind]
+        for page in pages:
+            self.change(sessions.b, kind, values, page)
+        sessions.rounds(6, skip=(sessions.a,))
+        return values
+
+    def test_only_the_page_another_user_changed_is_left_out_and_named(self):
+        for kind, (values, _columns) in _SEVERAL_PAGES_SETTINGS.items():
+            for changed, kept in ((_PAGE, _OTHER_PAGE), (_OTHER_PAGE, _PAGE)):
+                with self.subTest(kind=kind, changed=changed):
+                    sessions = self.start()
+                    theirs = self.other_user_changes(sessions, kind, changed)
+                    answers = self.change(sessions.a, kind, values, _PAGE, _OTHER_PAGE)
+                    sessions.rounds()
+                    self.assertEqual(
+                        [item.outcome_status for item in answers],
+                        [MutationOutcomeStatus.COMMITTED],
+                    )
+                    self.assertEqual(self.stored(sessions, kind, kept), values)
+                    self.assertEqual(self.stored(sessions, kind, changed), theirs)
+                    self.assertEqual(self.named, [changed])
+
+    def test_every_page_another_user_changed_is_named(self):
+        sessions = self.start()
+        theirs = self.other_user_changes(sessions, "scale", _PAGE, _OTHER_PAGE)
+        answers = self.change(sessions.a, "scale", _HALF, _PAGE, _OTHER_PAGE)
+        sessions.rounds()
+        self.assertEqual(
+            [item.outcome_status for item in answers], [MutationOutcomeStatus.CONFLICT]
+        )
+        for page in (_PAGE, _OTHER_PAGE):
+            self.assertEqual(self.stored(sessions, "scale", page), theirs)
+        self.assertEqual(sorted(self.named), sorted((_PAGE, _OTHER_PAGE)))
+
+    def test_a_page_left_out_is_named_although_the_answer_to_the_save_was_lost(self):
+        sessions = self.start()
+        self.other_user_changes(sessions, "scale", _OTHER_PAGE)
+        rows = sessions.a.service._mutation_executor
+        execute = rows.execute
+
+        def answer_lost(request, operation):
+            result = execute(request, operation)
+            if result.outcome_status == MutationOutcomeStatus.COMMITTED:
+                rows.execute = execute
+                return DatabaseMutationResult(
+                    operation_id=request.operation_id,
+                    outcome_status=MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+                    commit_attempted=True,
+                )
+            return result
+
+        rows.execute = answer_lost
+        answers = self.change(sessions.a, "scale", _HALF, _PAGE, _OTHER_PAGE)
+        sessions.rounds(40)
+        self.assertEqual(
+            answers[-1].outcome_status, MutationOutcomeStatus.COMMITTED, answers
+        )
+        self.assertEqual(self.stored(sessions, "scale", _PAGE), _HALF)
+        self.assertEqual(self.named, [_OTHER_PAGE])
 
 
 class PositionsAcrossScaleChangesTests(unittest.TestCase):

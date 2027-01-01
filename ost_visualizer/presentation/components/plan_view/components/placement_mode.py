@@ -831,7 +831,9 @@ class PlacementModeMixin:
             y,
             source_width_pts,
             source_height_pts,
-            page.overlay_frame().overlay_rect_page_points(),
+            page.overlay_frame(
+                (self._pdf_width_pts, self._pdf_height_pts)
+            ).overlay_rect_page_points(),
             float(page.overlay_rotation + page.deskew_rotation_overlay),
         )
 
@@ -918,7 +920,9 @@ class PlacementModeMixin:
         overlay_rect = (0.0, 0.0, 0.0, 0.0)
         overlay_rotation = 0.0
         if layer == PDF_INTELLIGENCE_SOURCE_OVERLAY:
-            overlay_rect = tuple(page.overlay_frame().overlay_rect_page_points())
+            overlay_rect = page.overlay_frame(
+                (self._pdf_width_pts, self._pdf_height_pts)
+            ).overlay_rect_page_points()
             overlay_rotation = float(
                 page.overlay_rotation + page.deskew_rotation_overlay
             )

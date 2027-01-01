@@ -151,7 +151,7 @@ class OverlayAlignModeMixin:
             return False
         if page.overlay_units_per_sheet_inch is None:
             return False
-        return page_overlay_placement(page) is not None
+        return page_overlay_placement(self._overlay_frame(page)) is not None
 
     def start_overlay_alignment(self) -> bool:
         if not self._editing_enabled:
@@ -161,7 +161,7 @@ class OverlayAlignModeMixin:
             return False
         page = self._current_page
         rect = self._overlay_rect_tuple(page)
-        start = page_overlay_placement(page)
+        start = page_overlay_placement(self._overlay_frame(page))
         if rect is None or start is None:
             return False
         self._leave_other_tools_for_overlay_edit()
@@ -233,7 +233,7 @@ class OverlayAlignModeMixin:
                 validation=True,
             )
             return False
-        storage = overlay_storage_for(page, result.placement)
+        storage = overlay_storage_for(self._overlay_frame(page), result.placement)
         handler = self._overlay_placement_save_handler
         saved = bool(
             storage is not None
@@ -333,6 +333,11 @@ class OverlayAlignModeMixin:
     def _overlay_align_page_bounds(self) -> tuple[float, float, float, float]:
         scale = self._scene_scale or 1.0
         width, height = self._page_scene_size(scale)
+        drawing = self._overlay_move_preview_base_item
+        if drawing is not None and isValid(drawing):
+            shown = drawing.boundingRect()
+            width = max(width, shown.width())
+            height = max(height, shown.height())
         return (0.0, 0.0, width / scale, height / scale)
 
     def _overlay_page_point(self, scene_pos: QtCore.QPointF) -> Point:
@@ -426,7 +431,7 @@ class OverlayAlignModeMixin:
             self._overlay_move_preview_rect = self._overlay_move_original_rect
             self._overlay_move_preview_rotation = float(page.overlay_rotation)
         else:
-            storage = overlay_storage_for(page, placement)
+            storage = overlay_storage_for(self._overlay_frame(page), placement)
             if storage is None:
                 return
             self._overlay_move_preview_rect = storage.rect

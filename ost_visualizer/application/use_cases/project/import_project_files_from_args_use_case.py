@@ -23,6 +23,7 @@ from ....shared.texts import (
     IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_COULD_NOT_BE_QUEUED,
     UNCERTAIN_SAVE_LOG_THE_COMMIT_OF_A_CHANGE_FAILED,
     UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+    UNCERTAIN_SAVE_MESSAGE_THE_DATA_COULD_NOT_BE_READ_AGAIN,
 )
 from ...dtos.collaboration_dtos import MutationOutcomeStatus, QueuedMutationResult
 from ...dtos.file_import_args import (
@@ -273,9 +274,11 @@ class ImportProjectFilesFromArgsUseCase:
                     target.project_uid,
                     on_result,
                 )
-            except Exception:
-                self._logger.exception(
-                    "Project file import could not be queued for %s", item.path
+            except Exception as error:
+                self._log_failure(
+                    "Project file import could not be queued for %s: %s",
+                    item.path,
+                    error,
                 )
                 complete(
                     index,
@@ -301,7 +304,7 @@ class ImportProjectFilesFromArgsUseCase:
         ):
             return replace(
                 result,
-                results=self._mark_successes_refresh_failed(result.results),
+                results=self._mark_refresh_failed(result.results),
                 refresh_pending=False,
             )
         if success_count:
@@ -361,8 +364,8 @@ class ImportProjectFilesFromArgsUseCase:
                 message=UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
                 outcome_status=MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
             )
-        except Exception:
-            self._logger.exception("Project file import failed for %s", item.path)
+        except Exception as error:
+            self._log_failure("Project file import failed for %s: %s", item.path, error)
             return ProjectFileImportResult(
                 source_path=item.path,
                 success=False,
@@ -384,23 +387,32 @@ class ImportProjectFilesFromArgsUseCase:
             project_name=Path(item.path).stem,
         )
 
-    def _mark_successes_refresh_failed(
+    def _log_failure(self, message: str, path: str, error: Exception) -> None:
+        self._logger.error(message, path, type(error).__name__)
+
+    def _mark_refresh_failed(
         self, results: list[ProjectFileImportResult]
     ) -> list[ProjectFileImportResult]:
-        return [
-            (
-                replace(
-                    result,
-                    success=False,
-                    message=(
-                        IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_IMPORTED_BUT_THE_DATABASE_COULD_NOT
-                    ),
-                )
-                if result.success
-                else result
+        return [self._with_refresh_failed(result) for result in results]
+
+    @staticmethod
+    def _with_refresh_failed(
+        result: ProjectFileImportResult,
+    ) -> ProjectFileImportResult:
+        if result.success:
+            return replace(
+                result,
+                success=False,
+                message=IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_IMPORTED_BUT_THE_DATABASE_COULD_NOT,
             )
-            for result in results
-        ]
+        if result.outcome_status == MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN:
+            return replace(
+                result,
+                message=UNCERTAIN_SAVE_MESSAGE_THE_DATA_COULD_NOT_BE_READ_AGAIN.format(
+                    message=result.message
+                ),
+            )
+        return result
 
     def _with_single_success_project_name(
         self,

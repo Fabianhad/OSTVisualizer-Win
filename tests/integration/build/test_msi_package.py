@@ -73,6 +73,10 @@ class BuiltPackageTests(unittest.TestCase):
         self.assertEqual(self.package.name, "OSTVisualizer-v9.8.7-windows-x64.msi")
         self.assertTrue(self.package.is_file())
 
+    def test_the_files_travel_inside_the_package(self):
+        cabinets = [row[0] for row in self.rows("SELECT `Cabinet` FROM `Media`")]
+        self.assertEqual([name[:1] for name in cabinets], ["#"])
+
     def test_the_custom_setup_page_is_gone_and_the_scope_page_is_in(self):
         dialogs = {row[0] for row in self.rows("SELECT `Dialog` FROM `Dialog`")}
         self.assertNotIn("CustomizeDlg", dialogs)

@@ -11,6 +11,7 @@ from ost_visualizer.application.dtos.update_condition_dto import (
     UpdateConditionResultDto,
 )
 from ost_visualizer.application.services.project_read_service import ProjectReadService
+from ost_visualizer.domain.entities import pattern as _pattern, shape as _shape
 from ost_visualizer.domain.entities.cdn_type import CdnType
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.identity_refs import UsedItems
@@ -32,6 +33,7 @@ from ost_visualizer.presentation.dialogs.condition_types_dialog import (
     ConditionTypesDialog,
 )
 from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
+    TYPE_DEFAULTS,
     EditConditionDialog,
     EditConditionDialog as WorkspaceEditConditionDialog,
     EditConditionDialogDependencies,
@@ -50,6 +52,7 @@ from ost_visualizer.presentation.texts import (
 )
 from ost_visualizer.shared.texts import (
     UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+    UNCERTAIN_SAVE_MESSAGE_THE_DATA_COULD_NOT_BE_READ_AGAIN,
 )
 from tests.helpers.call_recorder import SingleCallRecorder
 from tests.helpers.workspace_state import (
@@ -1517,6 +1520,8 @@ class EditConditionTypeChangeAndElevationTests(unittest.TestCase):
             (True, "320 cm", 320.0 / 2.54),
             (True, "3m 20cm", 320.0 / 2.54),
             (False, "10' 6\"", 126.0),
+            (False, "10'", 120.0),
+            (True, "-4'", -48.0),
             (False, "-2' 3 1/2\"", -27.5),
             (False, '6"', 6.0),
             (False, "2 m", 200.0 / 2.54),
@@ -2693,6 +2698,78 @@ class EditConditionStoredReferencesTests(unittest.TestCase):
         self.assertEqual([value.name for value in types], ["Steel"])
         self.assertEqual(edited.saved, [("c1", {"cdn_type_uid": "9"})])
 
+    def test_types_unread_after_an_uncertain_change_in_their_window_are_told_once(self):
+        plain = UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
+        not_read = UNCERTAIN_SAVE_MESSAGE_THE_DATA_COULD_NOT_BE_READ_AGAIN.format(
+            message=plain
+        )
+        unread = (
+            texts.UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ
+        )
+        types_window = "ost_visualizer.presentation.dialogs.condition_types_dialog"
+
+        def rename(child):
+            child.tree.topLevelItem(0).setText(0, "Stone")
+            return child.result()
+
+        def remove(child):
+            child.tree.setCurrentItem(child.tree.topLevelItem(0))
+            with patch(
+                f"{types_window}.confirm_multi_delete", return_value=[("Steel", "5")]
+            ):
+                child.btn_delete.click()
+            return child.result()
+
+        def create(child):
+            child._on_new()
+            child._pending_new_item.setText(0, "Brick")
+            return child.result()
+
+        for act in (create, rename, remove):
+            for message, told in ((not_read, [not_read]), (plain, [plain, unread])):
+                with self.subTest(act=act.__name__, message=message):
+                    save = Mock(side_effect=RuntimeError(message))
+                    reads = iter([[CdnType(uid="5", name="Steel")]])
+                    edited = self._edited(
+                        _stored_condition(),
+                        condition_type_save_fn=save,
+                        condition_type_delete_fn=save,
+                        condition_type_blocked_delete_uids_fn=lambda _uids: set(),
+                        condition_type_reload_fn=lambda reads=reads: next(reads, None),
+                    )
+                    with (
+                        patch(f"{types_window}.show_warning", edited.warning),
+                        patch.object(ConditionTypesDialog, "exec", act),
+                    ):
+                        edited.dialog._type_picker_btn.click()
+                    save.assert_called_once()
+                    self.assertEqual(
+                        [shown.args[2] for shown in edited.warning.call_args_list], told
+                    )
+
+    def test_types_that_cannot_be_read_after_an_uncertain_save_are_told_once(self):
+        plain = UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
+        not_read = UNCERTAIN_SAVE_MESSAGE_THE_DATA_COULD_NOT_BE_READ_AGAIN.format(
+            message=plain
+        )
+        unread = (
+            texts.UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ
+        )
+        for message, told in ((not_read, [not_read]), (plain, [plain, unread])):
+            with self.subTest(message=message):
+                edited = self._edited(
+                    _stored_condition(),
+                    condition_type_save_fn=Mock(side_effect=RuntimeError(message)),
+                    condition_type_reload_fn=lambda: None,
+                )
+                edited.dialog._type_edit.setText("Steel")
+                with patch(f"{_EDIT_CONDITION}.confirm_not_found", return_value=True):
+                    edited.dialog._apply_btn.click()
+                self.assertEqual(
+                    [shown.args[2] for shown in edited.warning.call_args_list], told
+                )
+                self.assertEqual(edited.saved, [])
+
     def test_a_layer_name_nobody_has_is_told_and_nothing_is_saved(self):
         edited = self._edited(_stored_condition(), layer_reload_fn=list)
         edited.dialog._layer_edit.setText("Nowhere")
@@ -3042,3 +3119,1191 @@ class EditConditionStoredFieldsTests(unittest.TestCase):
                 self.assertIn("wide", message)
                 self.assertIn(label, message)
                 self.assertTrue(edited.dialog._apply_btn.isEnabled())
+
+
+class EditConditionOpenedListsAndEmptyChangesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def test_a_changed_elevation_alone_is_saved(self):
+        for change, name, saved in (
+            (
+                lambda dialog: dialog._elev_value_edit.setText("6'"),
+                "Wall @T 10'",
+                {"name": "Wall @T 6'", "z_value": 72.0},
+            ),
+            (
+                lambda dialog: dialog._elev_bottom_btn.click(),
+                "Wall @T 10'",
+                {"name": "Wall @B 10'", "is_top": False},
+            ),
+        ):
+            with self.subTest(saved=saved):
+                edited = _EditedCondition(
+                    self, [_stored_condition(name=name, z_value=120.0)]
+                )
+                change(edited.dialog)
+                self.assertTrue(edited.dialog._apply_btn.isEnabled())
+                edited.dialog._ok_btn.click()
+                self.assertEqual(edited.saved, [("c1", saved)])
+
+    def test_the_number_of_a_new_condition_cannot_be_typed(self):
+        for new in (True, False):
+            with self.subTest(new=new):
+                edited = _EditedCondition(
+                    self, [_stored_condition()], flags={"new_condition": new}
+                )
+                self.assertEqual(edited.dialog._ref_no_edit.isReadOnly(), new)
+
+    def test_the_slope_of_an_area_is_shown_without_its_sign(self):
+        edited = _EditedCondition(
+            self,
+            [
+                _stored_condition(
+                    condition_type=Condition.TYPE_AREA, rise=-2.5, run=-12.0
+                )
+            ],
+        )
+        self.assertEqual(edited.dialog._rise_edit.text(), "2.5")
+        self.assertEqual(edited.dialog._run_edit.text(), "12.0")
+
+    def test_the_opened_lists_get_every_action_and_open_on_the_shown_entry(self):
+        types = [CdnType(uid="4", name="Steel"), CdnType(uid="5", name="Steel")]
+        rows = [
+            BidLayer("1", "7", "Doors", True, 1),
+            BidLayer("2", "7", "Walls", True, 2),
+        ]
+        type_actions = {
+            f"condition_type_{name}": Mock(return_value=set())
+            for name in (
+                "save_fn",
+                "save_async_fn",
+                "blocked_delete_uids_fn",
+                "delete_fn",
+            )
+        }
+        layer_actions = {
+            f"layer_{name}": Mock()
+            for name in (
+                "insert_fn",
+                "delete_many_fn",
+                "update_show_fn",
+                "update_all_show_fn",
+                "update_name_fn",
+                "move_fn",
+                "insert_async_fn",
+                "delete_many_async_fn",
+                "update_name_async_fn",
+                "move_async_fn",
+            )
+        }
+        edited = _EditedCondition(
+            self,
+            [_stored_condition(cdn_type_uid="5", cdn_type_name="Steel", layer_uid="2")],
+            condition_type_reload_fn=lambda: list(types),
+            layer_reload_fn=lambda: list(rows),
+            cdn_types={row.uid: row for row in types},
+            layers={row.uid: Layer(uid=row.uid, name=row.name) for row in rows},
+            layer_used_uids_fn=dict,
+            **type_actions,
+            **layer_actions,
+        )
+        opened = []
+        missing = []
+
+        def look(child):
+            opened.append(child.tree.currentItem().data(0, child._UID_ROLE))
+            types_shown = isinstance(child, ConditionTypesDialog)
+            prefix, actions = (
+                ("condition_type_", type_actions)
+                if types_shown
+                else ("layer_", layer_actions)
+            )
+            missing.extend(
+                name
+                for name, action in actions.items()
+                if getattr(child, "_" + name.removeprefix(prefix)) is not action
+            )
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        with (
+            patch.object(ConditionTypesDialog, "exec", look),
+            patch.object(LayersDialog, "exec", look),
+        ):
+            edited.dialog._type_picker_btn.click()
+            edited.dialog._layer_picker_btn.click()
+        self.assertEqual(opened, ["5", "2"])
+        self.assertEqual(missing, [])
+
+    def test_the_type_list_opens_on_a_typed_name(self):
+        types = [CdnType(uid="4", name="Brick"), CdnType(uid="5", name="Steel")]
+        edited = _EditedCondition(
+            self,
+            [_stored_condition()],
+            condition_type_reload_fn=lambda: list(types),
+        )
+        edited.dialog._type_edit.setText("steel")
+        opened = []
+
+        def look(child):
+            opened.append(child.tree.currentItem().text(0))
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        with patch.object(ConditionTypesDialog, "exec", look):
+            edited.dialog._type_picker_btn.click()
+        self.assertEqual(opened, ["Steel"])
+
+    def test_the_display_size_may_be_10_and_is_100_when_empty(self):
+        for typed, saved in (("10", 10.0), ("", 100.0)):
+            with self.subTest(typed=typed):
+                edited = _EditedCondition(
+                    self,
+                    [
+                        _stored_condition(
+                            condition_type=Condition.TYPE_COUNT, display_size=150.0
+                        )
+                    ],
+                )
+                edited.dialog._display_size_edit.setText(typed)
+                edited.dialog._apply_btn.click()
+                self.assertEqual(edited.saved, [("c1", {"display_size": saved})])
+
+    def test_a_queued_save_that_cannot_be_sent_leaves_the_window_usable(self):
+        edited = _EditedCondition(self, [_stored_condition()], answer=False)
+        edited.dialog._save_async_fn = Mock(side_effect=OSError("driver detail"))
+        edited.dialog.show()
+        edited.dialog._name_edit.setText("Typed")
+        edited.dialog._apply_btn.click()
+        edited.warning.assert_called_once()
+        self.assertTrue(edited.dialog._ok_btn.isEnabled())
+        edited.dialog.close()
+        self.assertFalse(edited.dialog.isVisible())
+
+    def test_a_change_that_changes_nothing_leaves_no_question_behind(self):
+        edited = _EditedCondition(self, [_stored_condition()])
+        edited.dialog.show()
+        edited.dialog._name_edit.setText("Footing c1 ")
+        edited.dialog._apply_btn.click()
+        self.assertEqual(edited.saved, [])
+        self.assertFalse(edited.dialog._apply_btn.isEnabled())
+        edited.dialog._cancel_btn.click()
+        edited.question.assert_not_called()
+        self.assertFalse(edited.dialog.isVisible())
+
+    def test_a_type_change_starts_with_the_quantities_of_the_new_type(self):
+        for new_type in (Condition.TYPE_AREA, Condition.TYPE_LINEAR):
+            with self.subTest(new_type=new_type):
+                edited = _EditedCondition(
+                    self,
+                    [
+                        _stored_condition(
+                            condition_type=Condition.TYPE_COUNT,
+                            calc_type1=1,
+                            calc_type2=1,
+                        )
+                    ],
+                )
+                dialog = edited.dialog
+                dialog._style_combo.setCurrentIndex(
+                    dialog._style_combo.findData(new_type)
+                )
+                self.assertEqual(
+                    [combo.currentData() for combo in dialog._qty_combos],
+                    [TYPE_DEFAULTS[new_type]["calc_type1"], 0, 0],
+                )
+
+
+class EditConditionWindowContentTests(unittest.TestCase):
+    SAME_ROW = 6
+    HEAD = (
+        ("Style", "_style_combo"),
+        ("Type", "_type_edit"),
+        ("Name", "_name_edit"),
+        ("Layer", "_layer_edit"),
+        ("Cond. No.", "_ref_no_edit"),
+        ("Color", "_color_btn"),
+        ("Pattern", "_pattern_combo"),
+        ("Spacing", "_spacing_edit"),
+    )
+    COUNT = (
+        ("Height", "_height_edit"),
+        ("Width", "_width_edit"),
+        ("Depth", "_depth_edit"),
+        ("Display Size %", "_display_size_edit"),
+        ("Shape", "_shape_combo"),
+    )
+    SLOPE = (("Slope", "_rise_edit"), (":", "_run_edit"))
+    ROUND = (("Round to", "_round_to_edit"),)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def _shown(self, condition_type, **values):
+        edited = _EditedCondition(
+            self,
+            [_stored_condition(condition_type=condition_type, **values)],
+        )
+        edited.dialog.show()
+        self.app.processEvents()
+        return edited
+
+    @staticmethod
+    def _place(dialog, widget):
+        return widget.mapTo(dialog, widget.rect().center())
+
+    def _label_before(self, dialog, field):
+        row = self._place(dialog, field).y()
+        left = field.mapTo(dialog, field.rect().topLeft()).x()
+        before = [
+            (label.mapTo(dialog, label.rect().topRight()).x(), label.text())
+            for label in dialog.findChildren(QtWidgets.QLabel)
+            if label.isVisible()
+            and abs(self._place(dialog, label).y() - row) <= self.SAME_ROW
+        ]
+        return max(entry for entry in before if entry[0] <= left)[1]
+
+    def test_every_field_stands_beside_its_own_label(self):
+        for condition_type, general, advanced in (
+            (Condition.TYPE_COUNT, self.COUNT, ()),
+            (Condition.TYPE_ATTACHMENT, self.COUNT, ()),
+            (
+                Condition.TYPE_LINEAR,
+                (
+                    ("Height", "_height_edit"),
+                    ("Thickness", "_thickness_edit2"),
+                    *self.SLOPE,
+                ),
+                (*self.ROUND, ("Add Length", "_add_length_edit")),
+            ),
+            (
+                Condition.TYPE_AREA,
+                (("Thickness", "_thickness_edit"), *self.SLOPE),
+                (
+                    *self.ROUND,
+                    ("Tile", "_tile1_edit"),
+                    ("x", "_tile2_edit"),
+                    ("Gap", "_gap_edit"),
+                ),
+            ),
+        ):
+            dialog = self._shown(
+                condition_type, pattern=_pattern.HORIZONTAL, shape=_shape.RECTANGLE
+            ).dialog
+            for tab, fields in ((0, (*self.HEAD, *general)), (1, advanced)):
+                dialog._tab_widget.setCurrentIndex(tab)
+                self.app.processEvents()
+                for label, name in fields:
+                    with self.subTest(condition_type=condition_type, field=name):
+                        field = getattr(dialog, name)
+                        self.assertTrue(field.isVisible())
+                        self.assertEqual(self._label_before(dialog, field), label)
+            dialog._tab_widget.setCurrentIndex(0)
+            self.app.processEvents()
+            self.assertEqual(
+                self._label_before(dialog, dialog._elev_top_btn), "Elevation"
+            )
+            for row, (quantity, unit) in enumerate(
+                zip(dialog._qty_combos, dialog._uom_combos, strict=True), start=1
+            ):
+                self.assertEqual(
+                    self._label_before(dialog, quantity), f"Quantity {row}"
+                )
+                self.assertEqual(self._label_before(dialog, unit), "UOM")
+            dialog.close()
+
+    def test_the_window_names_its_parts(self):
+        for condition_type, groups, boxes in (
+            (Condition.TYPE_COUNT, {"Properties"}, {"Display name"}),
+            (
+                Condition.TYPE_LINEAR,
+                {"Measurement", "Properties"},
+                {"Round quantity", "Drop/Run", "Trim", "Set as curved segment"},
+            ),
+            (
+                Condition.TYPE_AREA,
+                {"Measurement", "Properties"},
+                {
+                    "Round quantity",
+                    "Grid",
+                    "Display pattern while drawing",
+                    "Display dimension",
+                    "Display name",
+                },
+            ),
+        ):
+            with self.subTest(condition_type=condition_type):
+                dialog = self._shown(condition_type).dialog
+                self.assertEqual(dialog.windowTitle(), "Edit Condition Properties")
+                tabs = dialog._tab_widget
+                self.assertEqual(
+                    [tabs.tabText(index) for index in range(tabs.count())],
+                    ["General", "Advanced"],
+                )
+
+                def named(kind, dialog=dialog):
+                    return {
+                        widget.title() if kind is QtWidgets.QGroupBox else widget.text()
+                        for widget in dialog.findChildren(kind)
+                        if widget.isVisible()
+                    } - {""}
+
+                self.assertEqual(
+                    named(QtWidgets.QGroupBox),
+                    {"Dimensions", "Appearance", "Results", "Notes"},
+                )
+                self.assertLessEqual(
+                    {
+                        "...",
+                        "Top",
+                        "Bottom",
+                        "Previous",
+                        "Next",
+                        "OK",
+                        "Cancel",
+                        "Apply",
+                    },
+                    named(QtWidgets.QPushButton),
+                )
+                self.assertTrue(dialog._type_picker_btn.isVisible())
+                self.assertTrue(dialog._layer_picker_btn.isVisible())
+                self.assertTrue(dialog._notes_edit.isVisible())
+                tabs.setCurrentIndex(1)
+                self.app.processEvents()
+                self.assertEqual(named(QtWidgets.QGroupBox), groups)
+                self.assertEqual(named(QtWidgets.QCheckBox), boxes)
+                dialog.close()
+
+    def test_every_style_pattern_and_shape_is_shown_by_its_name(self):
+        for attribute, combo, names in (
+            (
+                "condition_type",
+                "_style_combo",
+                {
+                    Condition.TYPE_LINEAR: "Linear",
+                    Condition.TYPE_AREA: "Area",
+                    Condition.TYPE_COUNT: "Count",
+                    Condition.TYPE_ATTACHMENT: "Attachment",
+                },
+            ),
+            (
+                "pattern",
+                "_pattern_combo",
+                {
+                    _pattern.NONE: "None",
+                    _pattern.SOLID: "Solid",
+                    _pattern.HORIZONTAL: "Horizontal",
+                    _pattern.VERTICAL: "Vertical",
+                    _pattern.BACKWARD_DIAG: "Backward Diagonal",
+                    _pattern.FORWARD_DIAG: "Forward Diagonal",
+                    _pattern.CROSSHATCH: "Crosshatch",
+                    _pattern.DIAG_CROSSHATCH: "Diagonal Crosshatch",
+                    _pattern.TRANSPARENT: "Transparent",
+                },
+            ),
+            (
+                "shape",
+                "_shape_combo",
+                {
+                    _shape.SQUARE: "Square",
+                    _shape.CIRCLE: "Circle",
+                    _shape.TRIANGLE: "Triangle",
+                    _shape.RECTANGLE: "Rectangle",
+                    _shape.ELLIPSE: "Ellipse",
+                    _shape.RHOMBUS: "Diamond",
+                    _shape.HEXAGON: "Hexagon",
+                    _shape.OCTAGON: "Octagon",
+                },
+            ),
+        ):
+            for value, name in names.items():
+                with self.subTest(attribute=attribute, value=value):
+                    stored = {"condition_type": Condition.TYPE_COUNT, attribute: value}
+                    dialog = self._shown(**stored).dialog
+                    self.assertEqual(getattr(dialog, combo).currentText(), name)
+                    self.assertEqual(getattr(dialog, combo).count(), len(names))
+                    dialog.close()
+
+    def test_the_cursor_goes_to_the_refused_field(self):
+        types = {uid: CdnType(uid=uid, name="Steel") for uid in ("4", "5")}
+        for condition_type, name, typed in (
+            (Condition.TYPE_COUNT, "_name_edit", " "),
+            (Condition.TYPE_COUNT, "_elev_value_edit", "high"),
+            (Condition.TYPE_COUNT, "_ref_no_edit", "x"),
+            (Condition.TYPE_COUNT, "_ref_no_edit", "0"),
+            (Condition.TYPE_COUNT, "_type_edit", "Steel"),
+            (Condition.TYPE_COUNT, "_type_edit", "Wood"),
+            (Condition.TYPE_COUNT, "_layer_edit", "Nowhere"),
+            (Condition.TYPE_COUNT, "_width_edit", "wide"),
+            (Condition.TYPE_COUNT, "_display_size_edit", "wide"),
+            (Condition.TYPE_COUNT, "_display_size_edit", "9"),
+            (Condition.TYPE_LINEAR, "_rise_edit", "x"),
+            (Condition.TYPE_LINEAR, "_run_edit", "inf"),
+            (Condition.TYPE_AREA, "_gap_edit", "wide"),
+        ):
+            with (
+                self.subTest(field=name, typed=typed),
+                patch(f"{_EDIT_CONDITION}.confirm_not_found", return_value=False),
+            ):
+                edited = _EditedCondition(
+                    self,
+                    [_stored_condition(condition_type=condition_type)],
+                    cdn_types=types,
+                    layer_reload_fn=list,
+                )
+                field = getattr(edited.dialog, name)
+                field.setText(typed)
+                edited.dialog._notes_edit.setFocus()
+                edited.dialog._apply_btn.click()
+                self.assertEqual(edited.saved, [])
+                self.assertIs(edited.dialog.focusWidget(), field)
+
+    def test_going_back_from_a_crane_tag_puts_the_cursor_in_the_notes(self):
+        edited = _EditedCondition(
+            self, [_stored_condition(condition_type=Condition.TYPE_COUNT)]
+        )
+        edited.dialog._notes_edit.setPlainText("[crane mast=abc]")
+        edited.dialog._name_edit.setFocus()
+        with patch(f"{_EDIT_CONDITION}.confirm_save_with_warnings", return_value=False):
+            edited.dialog._apply_btn.click()
+        self.assertEqual(edited.saved, [])
+        self.assertIs(edited.dialog.focusWidget(), edited.dialog._notes_edit)
+
+    def test_the_shown_fields_follow_a_change_of_the_type(self):
+        dialog = self._shown(
+            Condition.TYPE_COUNT, shape=_shape.RECTANGLE, pattern=_pattern.SOLID
+        ).dialog
+        count = "height width size shape"
+        for condition_type, shown in (
+            (Condition.TYPE_AREA, "thickness slope"),
+            (Condition.TYPE_LINEAR, "height thickness2 slope"),
+            (Condition.TYPE_COUNT, count),
+            (Condition.TYPE_LINEAR, "height thickness2 slope"),
+            (Condition.TYPE_ATTACHMENT, count),
+            (Condition.TYPE_AREA, "thickness slope"),
+            (Condition.TYPE_COUNT, count),
+        ):
+            with self.subTest(condition_type=condition_type):
+                dialog._style_combo.setCurrentIndex(
+                    dialog._style_combo.findData(condition_type)
+                )
+                fields = {
+                    "height": dialog._height_edit,
+                    "width": dialog._width_edit,
+                    "depth": dialog._depth_edit,
+                    "thickness": dialog._thickness_edit,
+                    "thickness2": dialog._thickness_edit2,
+                    "slope": dialog._rise_edit,
+                    "size": dialog._display_size_edit,
+                    "shape": dialog._shape_combo,
+                }
+                self.assertEqual(
+                    {name for name, field in fields.items() if field.isVisible()},
+                    set(shown.split()),
+                )
+
+    def test_a_window_opened_without_the_right_to_edit_is_locked_at_once(self):
+        for flags, editable, navigates in (
+            ({}, True, True),
+            ({"has_license": False}, False, False),
+            ({"read_only": True}, False, True),
+        ):
+            with self.subTest(flags=flags):
+                dialog = _EditedCondition(
+                    self,
+                    [_stored_condition("c1"), _stored_condition("c2")],
+                    flags=flags,
+                ).dialog
+                for widget in (dialog._name_edit, dialog._style_combo, dialog._ok_btn):
+                    self.assertEqual(widget.isEnabled(), editable)
+                self.assertEqual(dialog._next_btn.isEnabled(), navigates)
+
+
+class EditConditionMoreFieldsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def test_a_changed_color_alone_is_saved(self):
+        edited = _EditedCondition(self, [_stored_condition(color_fill=0x563412)])
+        dialog = edited.dialog
+        dialog._color_btn.set_color(QtGui.QColor("#abcdef"))
+        dialog._color_btn.colorChanged.emit()
+        self.assertTrue(dialog._apply_btn.isEnabled())
+        dialog._ok_btn.click()
+        self.assertEqual(edited.saved, [("c1", {"color_fill": 0xEFCDAB})])
+
+    def test_the_display_size_ends_at_500(self):
+        for typed, saved in (("500", [("c1", {"display_size": 500.0})]), ("501", [])):
+            with self.subTest(typed=typed):
+                edited = _EditedCondition(
+                    self,
+                    [
+                        _stored_condition(
+                            condition_type=Condition.TYPE_COUNT, display_size=150.0
+                        )
+                    ],
+                )
+                edited.dialog._display_size_edit.setText(typed)
+                edited.dialog._apply_btn.click()
+                self.assertEqual(edited.saved, saved)
+                self.assertEqual(edited.warning.call_count, int(not saved))
+
+    def test_the_labels_of_the_dimensions_follow_a_change_of_the_type(self):
+        dialog = _EditedCondition(
+            self, [_stored_condition(condition_type=Condition.TYPE_COUNT)]
+        ).dialog
+        dialog.show()
+        group = next(
+            group
+            for group in dialog.findChildren(QtWidgets.QGroupBox)
+            if group.title() == "Dimensions"
+        )
+        count = ["Display Size %", "Height", "Width"]
+        linear = [":", "Height", "Slope", "Thickness"]
+        area = [":", "Slope", "Thickness"]
+        self.assertEqual(self._labels(group), count)
+        for condition_type, labels in (
+            (Condition.TYPE_AREA, area),
+            (Condition.TYPE_LINEAR, linear),
+            (Condition.TYPE_COUNT, count),
+            (Condition.TYPE_LINEAR, linear),
+            (Condition.TYPE_AREA, area),
+            (Condition.TYPE_ATTACHMENT, count),
+        ):
+            with self.subTest(condition_type=condition_type):
+                dialog._style_combo.setCurrentIndex(
+                    dialog._style_combo.findData(condition_type)
+                )
+                self.assertEqual(self._labels(group), labels)
+
+    @staticmethod
+    def _labels(group):
+        return sorted(
+            label.text()
+            for label in group.findChildren(QtWidgets.QLabel)
+            if label.isVisible()
+        )
+
+    def test_only_a_count_or_an_attachment_shows_the_shape(self):
+        for condition_type, shown in (
+            (Condition.TYPE_COUNT, True),
+            (Condition.TYPE_ATTACHMENT, True),
+            (Condition.TYPE_LINEAR, False),
+            (Condition.TYPE_AREA, False),
+        ):
+            with self.subTest(condition_type=condition_type):
+                dialog = _EditedCondition(
+                    self, [_stored_condition(condition_type=condition_type)]
+                ).dialog
+                dialog.show()
+                self.assertEqual("Shape" in self._labels(dialog), shown)
+
+    def test_the_window_saves_after_every_change_of_the_type(self):
+        types = (
+            Condition.TYPE_LINEAR,
+            Condition.TYPE_AREA,
+            Condition.TYPE_COUNT,
+            Condition.TYPE_ATTACHMENT,
+        )
+        for old in types:
+            for new in types:
+                if old == new:
+                    continue
+                with self.subTest(old=old, new=new):
+                    edited = _EditedCondition(
+                        self, [_stored_condition(condition_type=old)]
+                    )
+                    dialog = edited.dialog
+                    dialog._style_combo.setCurrentIndex(
+                        dialog._style_combo.findData(new)
+                    )
+                    QtCore.QCoreApplication.sendPostedEvents(
+                        None, QtCore.QEvent.Type.DeferredDelete
+                    )
+                    dialog._name_edit.setText("Typed")
+                    dialog._apply_btn.click()
+                    ((_uid, saved),) = edited.saved
+                    self.assertEqual(
+                        (saved["name"], saved["condition_type"]), ("Typed", new)
+                    )
+                    self.assertFalse(dialog._apply_btn.isEnabled())
+
+    def test_the_advanced_tab_and_the_shape_follow_a_change_of_the_type(self):
+        rounding = "Round quantity"
+        boxes = {
+            Condition.TYPE_COUNT: {"Display name"},
+            Condition.TYPE_ATTACHMENT: {"Display name"},
+            Condition.TYPE_LINEAR: {
+                rounding,
+                "Drop/Run",
+                "Trim",
+                "Set as curved segment",
+            },
+            Condition.TYPE_AREA: {
+                rounding,
+                "Grid",
+                "Display pattern while drawing",
+                "Display dimension",
+                "Display name",
+            },
+        }
+        dialog = _EditedCondition(
+            self, [_stored_condition(condition_type=Condition.TYPE_LINEAR)]
+        ).dialog
+        dialog.show()
+        for new in (
+            Condition.TYPE_AREA,
+            Condition.TYPE_COUNT,
+            Condition.TYPE_LINEAR,
+            Condition.TYPE_ATTACHMENT,
+        ):
+            with self.subTest(new=new):
+                dialog._tab_widget.setCurrentIndex(0)
+                dialog._style_combo.setCurrentIndex(dialog._style_combo.findData(new))
+                QtCore.QCoreApplication.sendPostedEvents(
+                    None, QtCore.QEvent.Type.DeferredDelete
+                )
+                self.assertEqual(
+                    "Shape" in self._labels(dialog),
+                    new in (Condition.TYPE_COUNT, Condition.TYPE_ATTACHMENT),
+                )
+                dialog._tab_widget.setCurrentIndex(1)
+                self.app.processEvents()
+                shown = [
+                    box
+                    for box in dialog._advanced_tab.findChildren(QtWidgets.QCheckBox)
+                    if box.isVisible()
+                ]
+                self.assertEqual(
+                    sorted(box.text() for box in shown), sorted(boxes[new])
+                )
+                self.assertEqual(
+                    len(
+                        {box.mapTo(dialog, QtCore.QPoint()).toTuple() for box in shown}
+                    ),
+                    len(shown),
+                )
+
+    def test_a_segment_stored_as_trimmed_and_curved_is_shown_as_trimmed(self):
+        dialog = _EditedCondition(
+            self,
+            [
+                _stored_condition(
+                    condition_type=Condition.TYPE_LINEAR,
+                    trim=True,
+                    is_curved_segment=True,
+                )
+            ],
+        ).dialog
+        self.assertTrue(dialog._trim_check.isChecked())
+        self.assertFalse(dialog._curved_check.isChecked())
+        self.assertFalse(dialog._curved_check.isEnabled())
+        self.assertFalse(dialog._apply_btn.isEnabled())
+
+    def test_the_type_is_locked_for_each_condition_that_has_takeoffs(self):
+        dialog = _EditedCondition(
+            self,
+            [_stored_condition("c1"), _stored_condition("c2")],
+            has_takeoffs_fn=lambda uid: uid == "c2",
+        ).dialog
+        self.assertTrue(dialog._style_combo.isEnabled())
+        dialog._next_btn.click()
+        self.assertFalse(dialog._style_combo.isEnabled())
+        dialog._prev_btn.click()
+        self.assertTrue(dialog._style_combo.isEnabled())
+
+
+class EditConditionSecondSaveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def _edited(self, **values):
+        options = values.pop("options", {})
+        return _EditedCondition(self, [_stored_condition(**values)], **options)
+
+    def test_going_back_to_the_first_text_after_a_save_is_saved_too(self):
+        edited = self._edited(name="First")
+        edited.dialog._name_edit.setText("Second")
+        edited.dialog._apply_btn.click()
+        edited.dialog._conditions_map["c1"].name = "Second"
+        edited.dialog._name_edit.setText("First")
+        self.assertTrue(edited.dialog._apply_btn.isEnabled())
+        edited.dialog._ok_btn.click()
+        self.assertEqual(
+            edited.saved, [("c1", {"name": "Second"}), ("c1", {"name": "First"})]
+        )
+
+    def test_the_type_and_the_quantities_still_work_after_a_save(self):
+        edited = self._edited(
+            condition_type=Condition.TYPE_LINEAR, calc_type1=1, uom1=2
+        )
+        dialog = edited.dialog
+        dialog._name_edit.setText("Typed")
+        dialog._apply_btn.click()
+        dialog._qty_combos[0].setCurrentText("Segment count")
+        self.assertEqual(dialog._uom_combos[0].currentText(), "EA")
+        self.assertTrue(dialog._apply_btn.isEnabled())
+        dialog._style_combo.setCurrentIndex(
+            dialog._style_combo.findData(Condition.TYPE_COUNT)
+        )
+        self.assertIsNone(dialog._trim_check)
+        self.assertEqual(dialog._qty_combos[0].currentData(), 23)
+
+    def test_unknown_stored_values_stay_shown_and_unsaved_after_a_save(self):
+        edited = self._edited(condition_type=7, calc_type1=11, uom1=5)
+        dialog = edited.dialog
+        for notes in ("one", "two"):
+            dialog._notes_edit.setPlainText(notes)
+            dialog._apply_btn.click()
+            self.assertEqual(edited.saved.pop(), ("c1", {"notes": notes}))
+            self.assertEqual(dialog._style_combo.currentText(), "Unknown (7)")
+            self.assertEqual(dialog._qty_combos[0].currentText(), "Unknown (11)")
+
+    def test_a_stored_unit_the_quantity_does_not_offer_is_not_saved_again(self):
+        edited = self._edited(
+            condition_type=Condition.TYPE_LINEAR, calc_type1=1, uom1=0
+        )
+        edited.dialog._notes_edit.setPlainText("edited")
+        edited.dialog._apply_btn.click()
+        self.assertEqual(edited.saved, [("c1", {"notes": "edited"})])
+
+    def test_a_known_quantity_adds_no_unknown_entry(self):
+        combo = self._edited(
+            condition_type=Condition.TYPE_LINEAR, calc_type1=1, uom1=2
+        ).dialog._qty_combos[0]
+        names = [combo.itemText(row) for row in range(combo.count())]
+        self.assertEqual([name for name in names if "Unknown" in name], [])
+        self.assertEqual(combo.currentText(), "Length")
+
+    def test_a_stored_zero_is_shown_as_an_empty_field(self):
+        for condition_type, names in (
+            (Condition.TYPE_COUNT, ("_display_size_edit",)),
+            (Condition.TYPE_LINEAR, ("_rise_edit", "_run_edit")),
+            (Condition.TYPE_AREA, ("_rise_edit", "_run_edit")),
+        ):
+            dialog = self._edited(
+                condition_type=condition_type, display_size=0.0, rise=0.0, run=0.0
+            ).dialog
+            for name in names:
+                with self.subTest(condition_type=condition_type, field=name):
+                    self.assertEqual(getattr(dialog, name).text(), "")
+
+    def test_the_type_is_shown_by_its_name_in_the_list(self):
+        dialog = self._edited(
+            cdn_type_uid="5",
+            cdn_type_name="Old name",
+            options={"cdn_types": {"5": CdnType(uid="5", name="Steel")}},
+        ).dialog
+        self.assertEqual(dialog._type_edit.text(), "Steel")
+
+    def test_a_typed_type_nobody_has_is_never_taken_for_the_only_listed_one(self):
+        save = Mock(return_value={"new_condition_type": "9"})
+        edited = self._edited(
+            options={
+                "cdn_types": {"5": CdnType(uid="5", name="Steel")},
+                "condition_type_save_fn": save,
+                "condition_type_reload_fn": list,
+            }
+        )
+        edited.dialog._type_edit.setText(" Wood ")
+        with patch(f"{_EDIT_CONDITION}.confirm_not_found", return_value=True) as asked:
+            edited.dialog._apply_btn.click()
+        asked.assert_called_once_with(edited.dialog, "Wood")
+        save.assert_called_once_with(
+            {
+                "new": [{"uid": "new_condition_type", "name": "Wood"}],
+                "updated": [],
+                "deleted_uids": [],
+            }
+        )
+        self.assertEqual(edited.saved, [("c1", {"cdn_type_uid": "9"})])
+
+    def test_a_closed_list_window_is_removed(self):
+        dialog = self._edited(
+            options={
+                "condition_type_reload_fn": list,
+                "layer_reload_fn": lambda: [BidLayer("1", "7", "Walls", True, 1)],
+                "layer_used_uids_fn": dict,
+            }
+        ).dialog
+        for button, kind in (
+            ("_type_picker_btn", ConditionTypesDialog),
+            ("_layer_picker_btn", LayersDialog),
+        ):
+            with self.subTest(kind=kind.__name__):
+                opened = []
+
+                def look(child, opened=opened):
+                    opened.append(child.isWindow())
+                    return QtWidgets.QDialog.DialogCode.Rejected
+
+                with patch.object(kind, "exec", look):
+                    getattr(dialog, button).click()
+                self.assertEqual(opened, [True])
+                QtCore.QCoreApplication.sendPostedEvents(
+                    None, QtCore.QEvent.Type.DeferredDelete
+                )
+                self.assertEqual(dialog.findChildren(kind), [])
+
+    def test_a_refused_type_or_layer_stops_the_other_changes_too(self):
+        for name in ("_type_edit", "_layer_edit"):
+            with (
+                self.subTest(field=name),
+                patch(f"{_EDIT_CONDITION}.confirm_not_found", return_value=False),
+            ):
+                edited = self._edited(
+                    cdn_type_uid="5",
+                    layer_uid="1",
+                    options={
+                        "cdn_types": {"5": CdnType(uid="5", name="Steel")},
+                        "layers": {"1": Layer("1", "Walls")},
+                        "layer_reload_fn": lambda: [
+                            BidLayer("1", "7", "Walls", True, 1)
+                        ],
+                    },
+                )
+                edited.dialog._name_edit.setText("Typed")
+                getattr(edited.dialog, name).setText("Nowhere")
+                edited.dialog._ok_btn.click()
+                self.assertEqual(edited.saved, [])
+                self.assertTrue(edited.dialog._apply_btn.isEnabled())
+
+    def test_a_picked_layer_that_is_gone_again_is_told(self):
+        rows = [
+            BidLayer("1", "7", "Walls", True, 1),
+            BidLayer("2", "7", "Roof", True, 2),
+        ]
+        edited = self._edited(
+            layer_uid="1", options={"layer_reload_fn": lambda: list(rows)}
+        )
+        dialog = edited.dialog
+
+        def pick(child):
+            child.tree.setCurrentItem(
+                next(
+                    item
+                    for item in map(
+                        child.tree.topLevelItem, range(child.tree.topLevelItemCount())
+                    )
+                    if item.data(0, child._UID_ROLE) == "2"
+                )
+            )
+            child.btn_select.click()
+            return child.result()
+
+        def delete_it(_child):
+            rows.pop()
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        for action in (pick, delete_it):
+            with patch.object(LayersDialog, "exec", action):
+                dialog._layer_picker_btn.click()
+        self.assertEqual(dialog._layer_edit.text(), "Roof")
+        dialog._apply_btn.click()
+        edited.warning.assert_called_once()
+        self.assertIn("Roof", edited.warning.call_args.args[2])
+        self.assertEqual(edited.saved, [])
+
+    def test_previous_is_off_again_on_the_first_condition(self):
+        dialog = _EditedCondition(
+            self, [_stored_condition("c1"), _stored_condition("c2")]
+        ).dialog
+        dialog._next_btn.click()
+        self.assertTrue(dialog._prev_btn.isEnabled())
+        dialog._prev_btn.click()
+        self.assertFalse(dialog._prev_btn.isEnabled())
+        self.assertTrue(dialog._next_btn.isEnabled())
+
+    def test_the_spacing_label_follows_the_pattern(self):
+        dialog = self._edited(pattern=SOLID).dialog
+        dialog.show()
+        for pattern, shown in (("Vertical", True), ("Solid", False)):
+            dialog._pattern_combo.setCurrentText(pattern)
+            self.assertEqual(dialog._spacing_label.isVisible(), shown)
+
+    def test_a_type_change_keeps_what_both_types_have(self):
+        for old, new, stored in (
+            (Condition.TYPE_COUNT, Condition.TYPE_ATTACHMENT, {"shape": ELLIPSE}),
+            (Condition.TYPE_ATTACHMENT, Condition.TYPE_COUNT, {"shape": ELLIPSE}),
+            (Condition.TYPE_LINEAR, Condition.TYPE_AREA, {"round_up": 24.0}),
+            (Condition.TYPE_AREA, Condition.TYPE_LINEAR, {"round_up": 24.0}),
+        ):
+            with self.subTest(old=old, new=new):
+                edited = self._edited(
+                    condition_type=old, round_quantity=True, display_name=True, **stored
+                )
+                dialog = edited.dialog
+                dialog._style_combo.setCurrentIndex(dialog._style_combo.findData(new))
+                if "shape" in stored:
+                    self.assertEqual(dialog._shape_combo.currentText(), "Ellipse")
+                    self.assertTrue(dialog._display_name_check.isChecked())
+                else:
+                    self.assertTrue(dialog._round_qty_check.isChecked())
+                    self.assertEqual(dialog._round_to_edit.text(), "2' 0\"")
+                dialog._apply_btn.click()
+                ((_uid, saved),) = edited.saved
+                self.assertFalse(saved.keys() & {"shape", "round_up", "round_quantity"})
+
+    def test_a_type_change_empties_the_sizes_of_the_old_type(self):
+        stored = {"height": 24.0, "rise": 2.5, "run": 12.0}
+        count = {**stored, "depth": 6.0, "display_size": 150.0}
+        slope = {"_rise_edit": "", "_run_edit": ""}
+        block = {"_height_edit": "", "_depth_edit": "", "_display_size_edit": "100"}
+        for old, new, values, shown, changes in (
+            (
+                Condition.TYPE_LINEAR,
+                Condition.TYPE_AREA,
+                stored,
+                slope,
+                {"rise": 0.0, "run": 0.0},
+            ),
+            (
+                Condition.TYPE_AREA,
+                Condition.TYPE_LINEAR,
+                stored,
+                {**slope, "_height_edit": ""},
+                {"rise": 0.0, "run": 0.0, "height": 0.0},
+            ),
+            (
+                Condition.TYPE_COUNT,
+                Condition.TYPE_LINEAR,
+                {"height": 24.0},
+                {"_height_edit": ""},
+                {"height": 0.0},
+            ),
+            (
+                Condition.TYPE_COUNT,
+                Condition.TYPE_ATTACHMENT,
+                count,
+                block,
+                {"height": 0.0, "depth": 0.0, "display_size": 100.0},
+            ),
+        ):
+            with self.subTest(old=old, new=new):
+                edited = self._edited(condition_type=old, **values)
+                dialog = edited.dialog
+                dialog._style_combo.setCurrentIndex(dialog._style_combo.findData(new))
+                self.assertEqual(
+                    {name: getattr(dialog, name).text() for name in shown}, shown
+                )
+                dialog._apply_btn.click()
+                ((_uid, saved),) = edited.saved
+                self.assertEqual({name: saved.get(name) for name in changes}, changes)
+
+    def test_a_count_made_again_starts_as_a_square_without_depth(self):
+        dialog = self._edited(condition_type=Condition.TYPE_COUNT, shape=ELLIPSE).dialog
+        dialog.show()
+        self.assertTrue(dialog._depth_edit.isVisible())
+        for new in (Condition.TYPE_LINEAR, Condition.TYPE_COUNT):
+            dialog._style_combo.setCurrentIndex(dialog._style_combo.findData(new))
+        self.assertEqual(dialog._shape_combo.currentText(), "Square")
+        self.assertFalse(dialog._depth_edit.isVisible())
+
+    def test_a_count_made_an_area_does_not_round(self):
+        edited = self._edited(condition_type=Condition.TYPE_COUNT)
+        dialog = edited.dialog
+        dialog._style_combo.setCurrentIndex(
+            dialog._style_combo.findData(Condition.TYPE_AREA)
+        )
+        self.assertFalse(dialog._round_qty_check.isChecked())
+        dialog._apply_btn.click()
+        ((_uid, saved),) = edited.saved
+        self.assertNotIn("round_quantity", saved)
+
+    def test_a_new_quantity_starts_with_its_first_unit(self):
+        dialog = self._edited(condition_type=Condition.TYPE_LINEAR, calc_type2=0).dialog
+        dialog._qty_combos[1].setCurrentText("Length")
+        self.assertEqual(dialog._uom_combos[1].currentText(), "LF")
+
+    def test_a_typed_slope_keeps_its_sign_on_a_linear_condition_only(self):
+        for condition_type, saved in (
+            (Condition.TYPE_LINEAR, {"rise": -3.0, "run": -10.0}),
+            (Condition.TYPE_AREA, {"rise": 3.0, "run": 10.0}),
+        ):
+            with self.subTest(condition_type=condition_type):
+                edited = self._edited(condition_type=condition_type)
+                edited.dialog._rise_edit.setText("-3")
+                edited.dialog._run_edit.setText("-10")
+                edited.dialog._apply_btn.click()
+                self.assertEqual(edited.saved, [("c1", saved)])
+
+    def test_a_crane_tag_changed_on_a_count_asks_nothing(self):
+        edited = self._edited(condition_type=Condition.TYPE_COUNT, notes="[crane]")
+        edited.dialog._notes_edit.setPlainText("[crane mast=30]")
+        with patch(f"{_EDIT_CONDITION}.confirm_save_with_warnings") as asked:
+            edited.dialog._apply_btn.click()
+        asked.assert_not_called()
+        self.assertEqual(edited.saved, [("c1", {"notes": "[crane mast=30]"})])
+
+    def test_a_failed_save_without_a_reason_is_told_too(self):
+        for queued in (False, True):
+            with self.subTest(queued=queued):
+                failed = UpdateConditionResultDto(success=False, error=None)
+                edited = self._edited(
+                    options={
+                        "queued": queued,
+                        "save_fn": lambda _uid, _dto, failed=failed: failed,
+                    }
+                )
+                edited.dialog._name_edit.setText("Typed")
+                edited.dialog._apply_btn.click()
+                if queued:
+                    edited.answers.pop()(failed)
+                edited.warning.assert_called_once_with(
+                    edited.dialog,
+                    texts.EDIT_CONDITION_DIALOG_TITLE_SAVE_FAILED,
+                    texts.EDIT_CONDITION_DIALOG_MESSAGE_FAILED_TO_SAVE_CONDITION,
+                )
+
+    def test_a_queued_save_before_previous_shows_that_condition_once_stored(self):
+        edited = _EditedCondition(
+            self,
+            [_stored_condition("c1"), _stored_condition("c2")],
+            answer=True,
+            queued=True,
+        )
+        dialog = edited.dialog
+        dialog._next_btn.click()
+        dialog._name_edit.setText("Typed")
+        dialog._prev_btn.click()
+        self.assertEqual(edited.navigated, ["c2"])
+        edited.answers.pop()(UpdateConditionResultDto(success=True))
+        self.assertEqual(edited.saved, [("c2", {"name": "Typed"})])
+        self.assertEqual(edited.navigated, ["c2", "c1"])
+        self.assertEqual(dialog._name_edit.text(), "Footing c1")
+
+    def test_a_single_condition_offers_no_previous_and_no_next(self):
+        dialog = self._edited().dialog
+        for enabled in (True, False, True):
+            dialog.set_interactive(enabled)
+            self.assertFalse(dialog._prev_btn.isEnabled())
+            self.assertFalse(dialog._next_btn.isEnabled())
+
+    def test_a_choice_after_the_window_was_closed_changes_nothing(self):
+        dialog = self._edited(options={"condition_type_reload_fn": list}).dialog
+        dialog.show()
+
+        def choose(_child):
+            dialog.close()
+            return QtWidgets.QDialog.DialogCode.Accepted
+
+        with (
+            patch.object(ConditionTypesDialog, "exec", choose),
+            patch.object(ConditionTypesDialog, "selected_uid", lambda _self: "5"),
+            patch.object(ConditionTypesDialog, "selected_name", lambda _self: "Late"),
+        ):
+            dialog._type_picker_btn.click()
+        self.assertEqual(dialog._type_edit.text(), "")
+
+
+class EditConditionRemainingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def _edited(self, *, options=None, **values):
+        return _EditedCondition(self, [_stored_condition(**values)], **(options or {}))
+
+    def test_the_window_can_be_locked_after_a_list_was_closed(self):
+        for button, kind in (
+            ("_type_picker_btn", ConditionTypesDialog),
+            ("_layer_picker_btn", LayersDialog),
+        ):
+            with self.subTest(kind=kind.__name__):
+                dialog = self._edited(
+                    options={"condition_type_reload_fn": list, "layer_reload_fn": list}
+                ).dialog
+                with patch.object(
+                    kind,
+                    "exec",
+                    lambda _child: QtWidgets.QDialog.DialogCode.Rejected,
+                ):
+                    getattr(dialog, button).click()
+                QtCore.QCoreApplication.sendPostedEvents(
+                    None, QtCore.QEvent.Type.DeferredDelete
+                )
+                for enabled in (False, True):
+                    dialog.set_interactive(enabled)
+                    self.assertEqual(dialog._name_edit.isEnabled(), enabled)
+
+    def test_stored_notes_that_cannot_be_typed_do_not_stop_another_change(self):
+        edited = self._edited(notes="10 \u03a9")
+        edited.dialog._name_edit.setText("Typed")
+        with patch(
+            "ost_visualizer.presentation.utils.annotation_text_refusal.show_warning"
+        ) as warning:
+            edited.dialog._apply_btn.click()
+        warning.assert_not_called()
+        self.assertEqual(edited.saved, [("c1", {"name": "Typed"})])
+
+    def test_an_area_with_a_wrong_round_to_is_not_saved(self):
+        edited = self._edited(condition_type=Condition.TYPE_AREA)
+        edited.dialog._name_edit.setText("Typed")
+        edited.dialog._round_to_edit.setText("wide")
+        edited.dialog._apply_btn.click()
+        edited.warning.assert_called_once()
+        self.assertIn("Round to", edited.warning.call_args.args[2])
+        self.assertEqual(edited.saved, [])
+
+    def test_ok_closes_the_window_when_the_change_changes_nothing(self):
+        edited = self._edited()
+        edited.dialog.show()
+        edited.dialog._name_edit.setText("Footing c1 ")
+        edited.dialog._ok_btn.click()
+        self.assertEqual(edited.saved, [])
+        self.assertFalse(edited.dialog.isVisible())
+
+    def test_a_rectangle_picked_after_a_type_change_asks_for_its_depth(self):
+        dialog = self._edited(condition_type=Condition.TYPE_LINEAR).dialog
+        dialog.show()
+        dialog._style_combo.setCurrentIndex(
+            dialog._style_combo.findData(Condition.TYPE_COUNT)
+        )
+        dialog._shape_combo.setCurrentText("Rectangle")
+        self.assertTrue(dialog._depth_edit.isVisible())
+        labels = {
+            label.text()
+            for label in dialog.findChildren(QtWidgets.QLabel)
+            if label.isVisible()
+        }
+        self.assertIn("Depth", labels)
+        self.assertNotIn("Slope", labels)
+
+    def test_the_opened_layers_know_what_uses_each_of_them(self):
+        dialog = self._edited(
+            options={
+                "layer_reload_fn": lambda: [BidLayer("7", "7", "Walls", True, 1)],
+                "layer_used_uids_fn": lambda: UsedItems({"7": "conditions"}),
+            }
+        ).dialog
+        used = []
+
+        def look(child):
+            used.append(child._used_uids_fn().users)
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        with patch.object(LayersDialog, "exec", look):
+            dialog._layer_picker_btn.click()
+        self.assertEqual(used, [{"7": "conditions"}])
+
+    def test_both_list_buttons_carry_their_dots(self):
+        dialog = self._edited().dialog
+        self.assertEqual(dialog._type_picker_btn.text(), "...")
+        self.assertEqual(dialog._layer_picker_btn.text(), "...")
+
+    def test_a_crane_tag_that_never_showed_a_crane_is_not_said_to_lose_it(self):
+        edited = self._edited(condition_type=Condition.TYPE_LINEAR, notes="[crane]")
+        combo = edited.dialog._style_combo
+        combo.setCurrentIndex(combo.findData(Condition.TYPE_AREA))
+        with patch(
+            "ost_visualizer.presentation.dialogs.edit_condition_dialog"
+            ".confirm_save_with_warnings",
+            return_value=True,
+        ) as prompt:
+            edited.dialog._apply_btn.click()
+        (warning,) = prompt.call_args.args[2]
+        self.assertIn("only count conditions", warning)
+        self.assertEqual(edited.saved[0][1]["condition_type"], Condition.TYPE_AREA)

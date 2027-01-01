@@ -214,6 +214,7 @@ class _HtmlRendererAdapter(IHtmlRenderer):
                     subtitle=request.subtitle,
                     show_edges=request.show_edges,
                     show_tower_crane=request.show_tower_crane,
+                    on_page_without_drawing=request.on_page_without_drawing,
                 ),
             )
         )
@@ -358,6 +359,7 @@ class _HtmlExportStrategyAdapter(IExportStrategy):
                 subtitle=export_options.get("subtitle", ""),
                 show_edges=bool(export_options.get("show_edges", False)),
                 show_tower_crane=bool(export_options.get("show_tower_crane", True)),
+                on_page_without_drawing=export_options.get("on_page_without_drawing"),
             )
         )
 

@@ -94,6 +94,8 @@ Installer: `build-msi.ps1` runs `tools\build_msi.py`, which generates the WiX 6 
 
 Version information: `APPLICATION_VERSION` in `ost_visualizer/application/dtos/application_info.py` is the one version source. `build-msi.ps1` reads it for the MSI, and every Nuitka build script (`build.ps1`, `build-visualizer.ps1`, `build-mcp.ps1`, `build-takeoff-mcp.ps1`) gets its exe's Windows version information from `Get-NuitkaVersionInfoArguments` in `scripts/nuitka-version-info.psm1`, which runs `tools/nuitka_version_info.py --target visualizer|mcp|takeoff-mcp`. The scripts call it before the native module build and append the result to that build's Nuitka arguments, leaving every other option as it was. The options are `--company-name` and `--product-name` (the installer JSON's `manufacturer` and `product_name`), `--file-version` and `--product-version` (the version padded to four numbers: 1.4 is 1.4.0.0), `--copyright` (`(C) <build year> <company> - Elastic License 2.0`, the license name from `ABOUT_DIALOG_LABEL_ELASTIC_LICENSE`) and `--file-description` (the user-facing name of that exe; no `--trademarks`). A version that is not 2 to 4 numbers from 0 to 65535 fails the build: never strip a suffix or truncate. Change the version only in `application_info.py` and keep the installer JSON's fallback `version` equal to it; `tests/tools/test_nuitka_version_info.py` fails when the exe, the MSI and the JSON diverge. A new Nuitka build script takes its version information the same way.
 
+Agents at work (standing rule of the owner, 2026-12-29): exactly 12 active agents, every day, until the owner changes the number; it replaces the earlier limit of 16. One agent for each test file and one for each production file at a time; a builder and a checker never work on the same file together; one agent writes the ledgers. Before an agent starts, check that its files are free; if they are not, it takes the next free item. When an agent finishes, start the next free item at once, so the number stays full and is never exceeded, also after a usage pause or a restart. Running agents are not stopped to reach the number.
+
 Mutation sweeps and probes: never run them with the repository as working folder or with the real TEMP. A path mutant then writes into the repository or under `C:\` (the stray folders found under `C:\` came from in-memory mutants of `osp_importer` exercised with the real cwd/TEMP and literal `C:\` fixtures, which is why an earlier version of this rule kept sweeps on another drive; an empty `state.json` in the repository root came from a mutant of the stray tool's own repository refusal). Run them inside the one working folder of the review, `OSTV-quality-review` in the session's scratch folder, used by its real path: create no drive mapping (`subst`, `net use`, a mounted image) and no other folder outside the repository. It is on `C:` because `E:` shows disk errors. Each run gets its own sandbox in that folder as working folder and as `TEMP`/`TMP`, with `SystemDrive` pointing to a folder inside the sandbox, `PYTHONDONTWRITEBYTECODE=1` (`python -B`, children too) and `QT_QPA_PLATFORM=offscreen`, and is deleted when the run ends. The runner must refuse every write outside the sandbox (an audit hook): the block is what protects `C:\`, because `osp_importer` takes the drive of an absolute temp path and uses `SystemDrive` only when that path has no drive. Limit: the hook sees Python code only; native code and child programs are not covered. Test fakes of the CAB extractor (`tests/helpers/import_workflow.FakeOspCab`) raise `AssertionError` instead of writing any destination outside their output folder; tests derive hostile member names from their own temp folder with `hostile_cab_member_names(outside_dir, extract_root)` and never use literal `C:\` names.
 
 ## Architecture Guardrails
@@ -1266,7 +1268,7 @@ infrastructure ----------|
   meters negates meters plus centimeters; `1m -20cm` stays 80 cm and `-1m -20cm` stays
   -120 cm). `convert_elevation_in_name` rounds centimeters to two decimals before the
   whole-number check, so `1cm` converts to `1 cm`, not `1.00 cm`. Feet-only text such as
-  a trailing `5'` and `2cm 4m` keep their previous handling.
+  a trailing `5'` is whole feet for every reader; `2cm 4m` keeps its previous handling.
 - Every item of every toolbar is always visible: there is no per-item visibility
   setting. The user hides whole toolbars only, through View > Toolbars and the
   grip menu, which the dock layout stores. Do not hide the action of a single
@@ -1537,7 +1539,7 @@ infrastructure ----------|
   the drawing's own size, Overlay alone the stored page size, and the drawing keeps
   its place on a turned or flipped sheet. `page_width` and `page_height` of
   `PageVisualizationMetadataService` stay unturned: only the HTML export uses them,
-  and it does not turn the drawing yet.
+  and it turns neither the drawing nor the takeoffs yet.
   The PDF export never drops a selected page because of its stored size:
   `PDFExporter._refuse_pages_without_a_size` stops before anything is written and
   names every page with a stored width or height of 0 whose drawing is not a PDF; a
@@ -2702,7 +2704,7 @@ infrastructure ----------|
   against a fallback scale; `push_local` lets it reach
   `_submit_history_transition`, which keeps the entry and shows "The change
   could not be undone because the page or item it belongs to no longer
-  exists. It is still in the undo history." (or the redo sentence).
+  exists. It is still in the undo history." A refused Redo leaves the redo list.
 - Remote history rule (decided 2026-12-20): a remote change drops only the
   undo/redo entries it touches. `MutationHistoryEntry.identities()` is the
   entry's takeoffs (`("takeoff", uid)`, the current uid after a rebind), its
@@ -3027,6 +3029,42 @@ says something else, these win.
   `UIEventCoordinator.show_saved_layer`), and the message says that it is shown.
   Only a rename or delete still asks to reopen the database. Never keep an entry
   after an uncertain commit. The next successful read replaces the list.
+- The HTML writer reports every page whose drawing is not embedded through
+  `on_page_without_drawing`. `ExportService` returns the names in
+  `ExportResultDto.pages_without_drawing`, without pages that never had a
+  drawing, and `ExportHandler` names them after the file is written.
+- On Access, a rename of a condition type or layer passes the name the user saw
+  (`shown_name`) to the writer. `require_shown_name`
+  (`infrastructure/mdb/components/shown_name.py`) holds the row, reads the
+  stored name in the same transaction and raises `NameChangedError` when it is
+  another one, compared exactly. The window shows it with `tell_changed_name`,
+  which keeps the names out of the log, and reads the list again. The queued
+  SQL Server renames pass no shown name.
+- On Access, a mutation request of a project or bid carries `known_entries`: the
+  project or bid it belongs to, with the name in the hierarchy. Shared lists and
+  resources without a bid number carry none.
+  `DatabaseProjectWriter.execute` holds the row, compares the name in the same
+  transaction (`infrastructure/mdb/components/known_entries.py`) and raises
+  `ReplacedEntryError` before the operation runs. A name this program stored
+  itself counts only until the list of that file is read again
+  (`DatabaseMutationRequest.listed_in`; for a list command the list of the
+  click), so a failed reload does not block the next save. When the list is read again
+  and the open bid has another GUID, `OstAggregate.replaced_bid_name` keeps the
+  old name for the comparison until Undo steps and waiting settings are dropped
+  (`forget_replaced_bid`) or another bid is opened. A name being typed in the
+  condition or layer panel is dropped with its message then. A detached window
+  keeps its own Undo steps; `UndoRedoService.drop_steps_of_replaced_bids` drops
+  them when the list shows another GUID for their bid. After a refusal the
+  connections are discarded, waiting settings and Undo steps are dropped, and
+  `save_or_reload` tells the user and reads the list again; a paste that already
+  stored copies tells the user itself. Zoom and last page are left out without a
+  message. SQL Server ignores `known_entries`. The list commands of
+  `ProjectWriteHandler` run in `ProjectDataService.listed_names_held()`, so the
+  name of the click counts even when a flush or a question lets the list be read
+  again. A copy the command made itself has no listed name (`hold_own_copy`).
+  When a waiting setting was already refused for the same reason in that command,
+  the refusal of the command itself is not told a second time.
+  While a modal window is open the replaced name is kept until it closes.
 - Cover Sheet and New Project stay open when their edit lock is lost
   (`ModalEditLeaseSession(loss_recovery=...)`): OK asks for the lock again and
   compares with the versions captured at opening. On Access the save runs before
@@ -3257,6 +3295,137 @@ check (state in `tests/quality_review.json`).
   `enter_context` (`test_app_composition_isolation.py`). `lint.select` and `lint.ignore` of
   `ruff.toml` are pinned in `KNOWN_RULES` of `test_ruff_guard.py`; change both
   together.
+
+## Rules Added 2026-12-30
+
+These rules are newer than the sections above and below; where a sentence there
+says something else, these win.
+
+- HTML export pages: `page_width` and `page_height` of
+  `PageVisualizationMetadataService` are used only by the HTML export, which turns
+  neither the drawing nor the takeoffs yet; its 2D plan squeezes the drawing of a
+  page turned 90 or 270.
+- `DXFExporter` also replaces the characters AutoCAD refuses in a layer name (quote,
+  comma, equals sign, backquote) with `_` and shortens a name over 255 characters
+  before its last 9 characters (`_` and the id part). `BaseExporter` numbers a
+  material or layer name that another condition already uses (`_2`, without regard
+  to case). OBJ and FBX keep the other characters and the length.
+- After an uncertain save the data windows (employees, job statuses, payroll
+  classes, bid areas, condition types, Default Layers) close with `reject()`; the
+  window that opened them stays and reads its list again.
+  `UndoRedoService.clear_after_uncertain_save` clears the lists of all windows;
+  detached histories join through `set_main_undo_service` / `join_main_window`. A
+  failed reload adds one sentence to the same message; `told_as_not_read_again`
+  suppresses a second list-unreadable message.
+- Employee Detail reads the payroll classes again (`set_pay_class_reader`) before
+  its list opens or a typed name is called unknown. The job status list refreshes on
+  `REMOTE_MASTER_DATA_CHANGED` like the employee list and keeps own edits. The Cover
+  Sheet tells once when the entry its field shows is gone; entries gone in one
+  change share one message.
+- Undo of a delete writes back what was stored: `RemovedTakeoffRows` carries the
+  stored GUID of each takeoff (`InsertTakeoffSpec.keeps_guid`; a copy always gets a
+  new one), `BidAnnotation.stored_without_layer` marks an annotation whose layer is
+  empty in the database, and `with_existing_layers` moves an annotation whose layer
+  is gone to the bid's "Annotation" layer, or to none.
+  `AnnotationWriteCoordinator.tell_restore_changes` shows left-out percent entries
+  and replaced layers in one notice. A detached window has its own history, so on
+  Access its undo restores lines, dimensions and arrows without takeoff links:
+  numbers can be reused there.
+- A Redo that raises `HistoryTargetUnavailableError` or `HistoryStepRefusedError`
+  leaves the redo list (`_end_failed_submission`) and says so; an Undo keeps its
+  entry.
+- Plan text editors: when another inline edit begins, `_discard_unsaved_drafts`
+  removes every draft that could not be saved (blank, or a refused view name). Blank
+  text on a saved note restores the old text and shows `show_blank_annotation_text`,
+  not while the plan view is cleaned up.
+- Waiting changes only in memory: when a change kept for a reconnect is past the
+  limit of 64, or its save to the file failed (`WaitingSqlChangeKeeper.keep_all`,
+  `all_in_file`), one status notice per database and drop says so
+  (`only_in_memory_told`). It is not told while a closing drain runs for that
+  database, because the close question follows, and it is sent only after the
+  coordinator locks are free. A notice about waiting changes passes `still_true`
+  with `STATUS_NOTICE`; `StatusPanel.show_notice_when_free` shows it once when no
+  more important status hides it, and only if it is still true.
+- A cancelled change carries its real reason in `result.message`; surfaces add it
+  with `lock_refusal.cancellation_reason`. A SESSION conflict is told only by a
+  lasting status notice, and "SQL: CONFLICT" reloads on click. Only a conflict on an
+  open draft opens the conflict dialog.
+- A shared bid with a damaged row: new items are refused in
+  `SqlCollaborationCoordinator._enqueue_mutation` with `DamagedBid.message` and
+  `QueuedMutationResult.bid_damaged`; a new kind of write that adds items to a bid
+  belongs in `_ADDING_MUTATION_TYPES` or `_ADDING_WRITE_KINDS`. After a reconnect
+  the versions stay those on the screen (`_keep_versions_of_the_damaged_bid`), moved
+  on only by own saves (`after_own_saves`), and `_record_saves_without_an_answer`
+  adds a save whose answer was lost, with exactly the versions it sent. Never leave out the items of kept writes: a
+  colleague's change nobody has seen would be overwritten.
+  `RemoteChangeReconciliationService` names a damaged row of no bid once until the
+  user closes the shared database (`FILE_UNLOADED`); reconnects stay silent.
+- Page settings of several pages use `leaves_out_changed` like layers;
+  `_SettingWrite.left_out` keeps what was left out until the answer arrives, also
+  when the answer to the save was lost.
+- The second reading of unread layers keeps ticked pages, page shown, zoom, position
+  and selection (`handle_bid_selection(keep_view=True)`, `_show_bid_read_again`);
+  pages and items that no longer exist are dropped.
+- Hide All / Show All: annotations without a layer follow the Annotation layer the
+  bid shows (`is_annotation_layer_visible`, passed to `apply_all_layer_visibility`);
+  a bid without one keeps them on the plan and in a PDF. `update_layer_show` and
+  `update_all_layers_show` store the value for every layer row of the same bid whose
+  name is equal after `strip().lower()`, because the list shows them as one layer;
+  shared template rows and other bids are never written.
+- Typed names in the side panels: `typed_name_lost` goes to `_tell_typed_name_lost`,
+  which shows the bid lock message or the name message, never both. A right click in
+  the conditions list keeps an open name field. `rename_condition_folder_result`
+  reports `condition_folder_missing` when the writer finds no folder row, and
+  `on_folder_renamed` then shows the typed-name notice instead of the write-failure
+  box.
+- `Page.overlay_frame(drawing_size)` gives a page stored with a width or height of 0
+  the size of its PDF drawing; do not read the overlay geometry of such a page from
+  the stored size. `Page.takes_size_from_drawing` is the only rule for a missing
+  page size: `NativePageImagePlaneProvider` and `VisualizationService` both take the
+  size from the page cache of the plan then, and a scan without a stored size has no
+  drawing in the 3D view. With Show Both, an overlay whose stored angle is not a
+  finite number is left out of a PDF export with the same warning; the angle is
+  named before the missing size.
+- Align Overlay Image: points are accepted on the page and on the whole drawing
+  picture shown during the alignment, and `_update_scene_rect` covers that picture
+  while the alignment runs.
+- Import: a row whose `BidUID` is missing, empty, 0 or NULL is stored with `BidUID`
+  NULL on both backends (`_write_remapped_identity_graph` stamps the new bid only on
+  rows that name one). `OstImporter` refuses a file in which a shown row needs a
+  hidden one and the bid could then not be opened: a takeoff's condition, page or
+  parent, and an area's parent. Other links to hidden rows are imported.
+- OST/OSP export: a link to a row that is not in the file is cleared in the exported
+  copy and the item stays (`_CLEARABLE_EXPORT_COLUMNS` in `raw_bid_integrity.py`).
+  Only items that cannot exist without the target are left out and counted: anything
+  on a missing page, a takeoff without its condition, a cut-out without its takeoff,
+  pure link rows. The stored bid is never changed by an export.
+- Duplicate Bid clears a link to a row without a bid number when
+  `raw_bid_integrity._is_clearable_for_export` names it, leaves out rows that cannot
+  exist without the target, and still refuses a takeoff without its page, condition
+  or parent; links to rows that are missing or belong to another bid stay refused.
+  Condition folders that contain each other are stored at the top level of the copy;
+  areas, page folders and takeoffs in a ring are refused.
+- A table without a plain name is shown as "other records (<table>)" in messages
+  about unread tables (`unread_tables._kinds`).
+  `ProjectWriteService._execute_resource_mutation` returns a `WriteReloadResult`
+  with the failure reason; `_execute_boolean_resource_mutation` drops it and is only
+  for callers that show no reason.
+- AI Takeoff Bridge: when an accepted changeset fails because the condition folders
+  are unread, `apply_changeset` answers `failed` with a `message`.
+  `AiChangeset.failure_code` holds only a code; the error text shown to the user
+  never goes to the AI.
+- Error reporting: `show_error` and `show_warning` also take `context_only=False`;
+  with `context_only=True` (needs `context=`) only the context is logged, without
+  the shown text and without the traceback. Failed imports and the database reload
+  use it: the log names the path of the file and the error type or state, never the
+  shown text, a condition name, the error text or the path of a missing image. Lists
+  of faulty rows in the log name table, column and UID, never the raw value.
+- Native cursor tests: use `MessagePointer.enter` with a window outside every
+  monitor where only the cursor ownership of a window is judged; use
+  `NativeCursor.hover` with a window on top only where Windows' own hit testing is
+  part of the test. A test that shows a modal dialog deletes it in its cleanup with
+  `shiboken6.delete`; `deleteLater` alone leaves it up and blocks the keyboard of
+  later tests.
 
 ## MCP Guardrails
 
@@ -3589,8 +3758,7 @@ sentence that names the character and its code point).
 Raw OST export/import uses the same Windows-1252 Name mapping for BidTexts and
 BidCallOuts on MDB and SQL. `WINDOWS_1252_BLOB_COLUMNS` in
 `mdb/components/serialization.py` lists every table and column stored that way; the
-notes in `NOTE_BLOB_COLUMNS` (Bids, BidConditions and BidZones `Notes`, BidComments
-`Comment`) belong to it. Every other text blob keeps UTF-8 until On-Screen
+notes (Bids, BidConditions and BidZones `Notes`, BidComments `Comment`) belong to it. Every other text blob keeps UTF-8 until On-Screen
 Takeoff's bytes were measured. Stored notes are never guessed or converted.
 `refuse_unstorable_notes` (Cover Sheet, new bid, Edit Condition) refuses a note with
 a character Windows-1252 lacks before the save, and `OstImporter` refuses the whole

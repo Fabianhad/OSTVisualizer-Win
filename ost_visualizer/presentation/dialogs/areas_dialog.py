@@ -55,6 +55,7 @@ from ..utils.messagebox import (
 )
 from ..utils.persistent_header import PersistentHeaderController
 from ..utils.tree_widget import set_tree_item_row_height
+from ..utils.uncertain_save import is_uncertain_save
 from ..utils.windows import PersistentDialogWindowState
 
 _DIALOG_WINDOW_STATE_KEY = "bid_areas"
@@ -830,6 +831,8 @@ class BidAreasDialog(BaseListDialog):
             show_warning(
                 self, AREAS_DIALOG_TITLE_BID_AREAS, save_failure_message(exc), exc
             )
+            if is_uncertain_save(exc):
+                self.reject()
             return False
         if not save_result_succeeded(result):
             self._keep_refused_change()

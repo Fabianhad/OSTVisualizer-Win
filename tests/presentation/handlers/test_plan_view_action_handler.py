@@ -4332,6 +4332,7 @@ class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
                 ((0.0, 0.0, 0.0, 0.0), False),
                 ((5.0, 5.0, 9.0, 0.0), False),
                 ((5.0, 5.0, 0.0, 9.0), False),
+                ((5.0, 5.0, 0.5, 0.5), True),
                 ((5.0, 5.0, 9.0, 9.0), True),
             ):
                 with self.subTest(sql=sql, rect=rect):
@@ -11750,6 +11751,7 @@ class PlanViewActionHandlerCanPasteToCurrentBidTests(_PlanViewActionHandlerFixtu
         self.assertFalse(handler.can_paste_to_current_bid())
         handler.on_paste_requested()
         handler._data_svc.get_current_bid_file_path = lambda: "bid.mdb"
+        handler._data_svc.takeoffs["t1"] = self._copied_takeoff()
         handler.on_assign_to_area(["t1"])
         self.assertEqual(write.local_pastes, [])
         self.assertEqual(write.local_properties, [])
@@ -12637,7 +12639,8 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
             "bid.mdb", ResourceRef("condition", "c1", 7), "changed"
         )
         for label, status, fields, lasting in (
-            ("lost", MutationOutcomeStatus.CANCELLED_BEFORE_START, {}, True),
+            ("cancelled", MutationOutcomeStatus.CANCELLED_BEFORE_START, {}, True),
+            ("lost", MutationOutcomeStatus.FAILED_BEFORE_COMMIT, {}, True),
             (
                 "told by the slow save report",
                 MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
@@ -12665,6 +12668,9 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
                         **fields,
                     )
                 )
+                told = PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED
+                if label == "cancelled":
+                    told = "1 takeoff was not placed. a reason"
                 self.assertEqual(
                     [
                         payload
@@ -12673,7 +12679,7 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
                     ],
                     [
                         {
-                            "message": PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED,
+                            "message": told,
                             "unsaved_change": lasting,
                         }
                     ],
@@ -12726,6 +12732,30 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
         self.assertEqual(len(owner.data.takeoffs), 1)
         self.assertEqual(len(owner.plan_view.pending_mutation_uids), 1)
         self.assertEqual(len(owner.undo.forward_mutations), 1)
+
+    def test_a_placement_in_a_damaged_bid_names_the_damage_once(self):
+        placer = self._placing_session()
+        placer.handler.on_takeoff_created("c1", [1.0, 2.0], "9")
+        operation_id, callback = placer.write.queued_takeoff_callbacks[0]
+        self.assertEqual(len(placer.plan_view.pending_mutation_uids), 1)
+        refusal = QueuedMutationResult(
+            database_id="bid.mdb",
+            runtime_generation=3,
+            operation_id=operation_id,
+            outcome_status=MutationOutcomeStatus.REJECTED,
+            message="Row 81 is damaged.",
+            bid_damaged=True,
+        )
+        with patch.object(messagebox_module, "_report") as dialog:
+            callback(refusal)
+            callback(refusal)
+        dialog.assert_not_called()
+        self.assertEqual(
+            _status_notices(placer.handler),
+            ["Your change was not saved. Row 81 is damaged."],
+        )
+        self.assertEqual(placer.data.takeoffs, {})
+        self._assert_state_freed(placer.plan_view, placer.undo)
 
     def test_a_rejected_multi_takeoff_placement_counts_every_takeoff_not_placed(self):
         placer = self._placing_session()
@@ -15579,6 +15609,7 @@ class PlanViewActionHandlerLocalGeometryRoutingTests(_PlanViewActionHandlerFixtu
 
     def test_a_group_edit_lists_the_positioned_then_the_rotated_takeoffs(self):
         handler, _plan_view, write, _ann_write, _undo, _data = self._handler()
+        handler._ui_access_manager.allowed_features.discard(Feature.ASSIGN_AREA)
         handler.on_group_rotation_flushed(
             [("t1", [0.0, 0.0], [5.0, 6.0])], [], [("t2", 0.0, 45.0)]
         )
@@ -16616,6 +16647,7 @@ class PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests(
 
     def test_a_granted_selection_or_the_owners_release_clears_a_write_refusal(self):
         handler, plan_view, write = self._handler()
+        handler._ui_access_manager.allowed_features.discard(Feature.ASSIGN_AREA)
         self._refused_flush(handler, write, self._held_result())
         self.assertEqual(self._notices(handler), [self.HELD])
         handler._release_geometry_edit_lease()
@@ -17179,6 +17211,15 @@ class PlanViewActionHandlerGeometryWriteLeaseTests(_PlanViewActionHandlerFixture
         self.assertEqual(write.ended_edit_leases, [handle])
         self.assertEqual(len(write.edit_lease_requests), 1)
         self.assertEqual(plan_view.geometry_lease_granted, set())
+
+    def test_access_lost_during_two_writes_ends_the_lease_after_the_second(self):
+        handler, _plan_view, write, _data, handle = self._handler()
+        first, second = self._move(handler, write), self._move(handler, write)
+        handler._ui_access_manager.allowed_features.discard(Feature.EDIT_PLAN_ITEMS)
+        first(_failed())
+        self.assertEqual(write.ended_edit_leases, [])
+        second(_failed())
+        self.assertEqual(write.ended_edit_leases, [handle])
 
     def test_the_leased_selection_is_granted_again_without_a_new_request(self):
         def settle_the_write(_handler, settle):
@@ -17946,8 +17987,8 @@ class PlanViewActionHandlerCommandGuardTests(_PlanViewActionHandlerFixture):
 
     def test_every_missing_precondition_makes_the_command_a_no_op(self):
         breakers = {
-            "no access": lambda h, d: setattr(
-                h._ui_access_manager, "allowed_features", set()
+            "no access": lambda h, d: h._ui_access_manager.allowed_features.discard(
+                right
             ),
             "no database": lambda h, d: setattr(
                 d, "get_current_bid_file_path", lambda: ""
@@ -17962,6 +18003,11 @@ class PlanViewActionHandlerCommandGuardTests(_PlanViewActionHandlerFixture):
         }
         for sql in (False, True):
             for command_name, command in self.COMMANDS.items():
+                right = (
+                    Feature.ASSIGN_AREA
+                    if command_name == "assign to area"
+                    else Feature.EDIT_PLAN_ITEMS
+                )
                 handler, write, data, undo = self._handler(sql)
                 command(handler, "t1")
                 self.assertEqual(
@@ -19455,13 +19501,7 @@ class PlanViewActionHandlerHotlinkHistoryTests(_PlanViewActionHandlerFixture):
                 self.assertEqual(
                     (len(ann_write.insert_calls), len(write.queued_pastes)), before
                 )
-                self.assertIs(undo.can_redo(), True)
-                data.annotations.append(view)
-                ann_write.next_uids = ["ann-2"]
-                self.assertIs(undo.redo(), True)
-                self.assertNotEqual(
-                    (len(ann_write.insert_calls), len(write.queued_pastes)), before
-                )
+                self.assertIs(undo.can_redo(), False)
 
     def test_redoing_a_hot_link_whose_named_view_is_intact_points_it_at_the_view(self):
         handler, _plan_view, ann_write, _data, undo, _view = self._handler()
@@ -21745,7 +21785,8 @@ class PlanViewActionHandlerCleanupAndPreviewGapTests(_PlanViewActionHandlerFixtu
                 handler._ui_state = SimpleNamespace(
                     active_page_uid="9", get_selected_bid_ref=lambda *, bid=bid: bid
                 )
-                cleanup(_failed())
+                with self.assertNoLogs(handler_module.logger, "ERROR"):
+                    cleanup(_failed())
                 self.assertEqual(plan_view.selected, {"501"} if reselected else set())
 
     def test_a_committed_cleanup_does_not_reselect_the_rows_it_deleted(self):
@@ -24490,10 +24531,7 @@ class PlanViewActionHandlerDeleteOutcomeTests(_PlanItemsFixture):
         )
         self.assertIs(session.undo.undo(), True)
         self.assertIs(session.undo.redo(), True)
-        self.assertEqual(
-            session.write.local_pastes[0][2]["dependency_resources"],
-            scope["dependency_resources"],
-        )
+        self.assertEqual(session.write.local_pastes[0][2]["dependency_resources"], ())
         self.assertEqual(session.write.local_deletes[1][4], scope)
         self.assertEqual(session.undo.dependencies, [(("condition", "c1"),)])
 
@@ -24705,7 +24743,7 @@ class PlanViewActionHandlerLinkedUndoTests(_PlanItemsFixture):
 
         write.execute_plan_items_delete_local = delete
 
-    def _undo(self, session, takeoffs=(), annotations=()):
+    def _undo(self, session, takeoffs=(), annotations=(), **changes):
         write = session.write
         write.uid_batches = []
         write.next_uids = [new for _old, new in takeoffs]
@@ -24723,7 +24761,8 @@ class PlanViewActionHandlerLinkedUndoTests(_PlanItemsFixture):
                     created_uid_maps=(
                         ("takeoffs", tuple(takeoffs)),
                         ("annotations", tuple(annotations)),
-                    )
+                    ),
+                    **changes,
                 ),
             )
         )
@@ -24735,6 +24774,91 @@ class PlanViewActionHandlerLinkedUndoTests(_PlanItemsFixture):
             item.properties.get(name) or None
             for name in ("BidTakeoffFromUID", "BidTakeoffToUID")
         )
+
+    def test_an_undo_says_how_many_percent_entries_it_left_out(self):
+        one = (
+            "1 percent complete entry was not restored because its labor activity, "
+            "or other data it belongs to, was deleted."
+        )
+        three = (
+            "3 percent complete entries were not restored because their labor "
+            "activity, or other data they belong to, was deleted."
+        )
+        for left_out, notices in ((0, []), (1, [one]), (3, [three])):
+            for sql in (False, True):
+                with self.subTest(left_out=left_out, sql=sql):
+                    session = self._linked_session(sql=sql)
+                    self._delete(session, "t1")
+                    self._answer_pastes_with(session.write, left_out)
+                    self._undo(
+                        session,
+                        [("t1", "t9")],
+                        [("line/a9", "a10")],
+                        percents_left_out=left_out,
+                    )
+                    self.assertEqual(_status_notices(session.handler), notices)
+
+    def test_a_restored_takeoff_keeps_its_stored_guid_and_a_copy_does_not(self):
+        removed = RemovedTakeoffRows(guids=(("t1", "{A}"),))
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                session = self._linked_session(sql=sql)
+                session.data.extras["t1"] = {
+                    "GUID": "{COPIED}",
+                    "No": 3,
+                    "TypGroupTakeoffUID": 0,
+                }
+                self._answer_deletes_with(session.write, removed)
+                self._delete(session, "t1", removed)
+                payload = self._undo(session, [("t1", "t9")], [("line/a9", "a10")])
+                (spec,) = payload.takeoff_specs
+                self.assertEqual(spec.raw_extras["GUID"], "{A}")
+                self.assertEqual(spec.raw_extras["No"], 3)
+                self.assertEqual(spec.raw_extras["TypGroupTakeoffUID"], 0)
+                self.assertTrue(spec.keeps_guid)
+        self.assertFalse(InsertTakeoffSpec("c1", "p1", None, []).keeps_guid)
+
+    def test_an_undo_tells_lost_percents_and_a_replaced_layer_in_one_notice(self):
+        message = (
+            "1 percent complete entry was not restored because its labor activity, "
+            "or other data it belongs to, was deleted. "
+            '1 annotation was put on the layer "Annotation" because its own layer no '
+            "longer exists."
+        )
+        layers = (("line/a9", "L7"),)
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                session = self._linked_session(sql=sql)
+                self._delete(session, "t1")
+                self._answer_pastes_with(session.write, 1, layers)
+                self._undo(
+                    session,
+                    [("t1", "t9")],
+                    [("line/a9", "a10")],
+                    percents_left_out=1,
+                    replaced_annotation_layers=layers,
+                )
+                self.assertEqual(_status_notices(session.handler), [message])
+                if not sql:
+                    (line,) = session.data.annotations
+                    self.assertEqual(line.layer_uid, "L7")
+
+    @staticmethod
+    def _answer_pastes_with(write, left_out, layers=()):
+        real_paste = write.execute_plan_items_paste_local
+
+        def paste(*args, **options):
+            result = real_paste(*args, **options)
+            return replace(
+                result,
+                authoritative_result=replace(
+                    result.authoritative_result,
+                    percents_left_out=left_out,
+                    replaced_annotation_layers=layers,
+                ),
+            )
+
+        write.execute_plan_items_paste_local = paste
 
     def test_a_line_deleted_first_follows_a_takeoff_restored_with_a_new_number(self):
         for sql in (False, True):
@@ -26909,6 +27033,18 @@ class PlanViewActionHandlerUncertainSaveTests(_PlanViewActionHandlerFixture):
             "unsaved_change": True,
         },
     )
+    NOTICE_WITHOUT_A_RELOAD = (
+        AppEvents.STATUS_NOTICE,
+        {
+            "message": (
+                "It is not certain that your change was saved, because the database "
+                "failed at the last step of saving. Check the change before you "
+                "continue. The data could not be read again, so what is shown may be "
+                "out of date."
+            ),
+            "unsaved_change": True,
+        },
+    )
     EDITS = (
         ("on_condition_text_properties_flushed", 1),
         ("on_assign_to_area", 1),
@@ -27033,7 +27169,10 @@ class PlanViewActionHandlerUncertainSaveTests(_PlanViewActionHandlerFixture):
                     self._fail_every_commit(*services)
                     services[0].reload_and_notify = lambda _path, r=reloaded: r
                     step(handler, 2.0)
-                    self.assertEqual(self._notices(handler), [self.NOTICE])
+                    self.assertEqual(
+                        self._notices(handler),
+                        [self.NOTICE if reloaded else self.NOTICE_WITHOUT_A_RELOAD],
+                    )
                     self.assertEqual(
                         getattr(handler._plan_view, attribute),
                         type(restored)() if reloaded else restored,
@@ -27058,7 +27197,7 @@ class PlanViewActionHandlerUncertainSaveTests(_PlanViewActionHandlerFixture):
         self._fail_every_commit(*services)
         services[0].reload_and_notify = lambda _path: False
         handler.on_set_negative(["t1"], True)
-        self.assertEqual(self._notices(handler), [self.NOTICE])
+        self.assertEqual(self._notices(handler), [self.NOTICE_WITHOUT_A_RELOAD])
         self.assertFalse(undo.can_undo())
 
     def test_a_reload_that_leaves_the_bid_announces_no_deleted_note(self):
@@ -27289,6 +27428,31 @@ class PlanViewActionHandlerDeletedLabelTests(_PlanViewActionHandlerFixture):
                     self._undo_twice({"source_bid_uid": source_bid_uid}),
                     [expected, expected],
                 )
+
+    def test_the_model_holds_no_number_of_another_bid_for_a_pasted_takeoff(self):
+        data = FakeProjectData()
+        handler = self._paste_handler(data=data)
+        spec = InsertTakeoffSpec(
+            condition_uid="c1",
+            page_uid="p1",
+            area_uid=None,
+            position=[4.0, 5.0],
+            raw_extras=dict(self.STORED),
+            source_bid_uid="8",
+        )
+        handler._add_inserted_takeoffs_to_model(["t0"], [spec])
+        stored = data.get_takeoff_extras("t0")
+        self.assertEqual(
+            {column for column, value in stored.items() if value is None},
+            {
+                "BidZoneUID",
+                "BidTypAreaUID",
+                "TypGroupTakeoffUID",
+                "TypPageTakeoffUID",
+                "TypGroupUID",
+                "TypGroupMarkerUID",
+            },
+        )
 
     def test_a_label_changed_on_a_takeoff_without_known_columns_is_kept(self):
         restored = self._restored({}, name_font_size=20, name_font_bold=True)

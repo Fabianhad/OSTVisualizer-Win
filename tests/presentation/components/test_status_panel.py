@@ -85,7 +85,10 @@ class StatusPanelTests(unittest.TestCase):
         self.assertFalse(panel.collaboration_label.isHidden())
         panel.set_collaboration_state("conflicted", "Refresh required")
         self.assertEqual(panel.collaboration_label.text(), "SQL: CONFLICT")
-        self.assertEqual(panel.collaboration_label.toolTip(), "Refresh required")
+        self.assertEqual(
+            panel.collaboration_label.toolTip(),
+            "Refresh required\nClick to reload the database.",
+        )
         panel.set_collaboration_state("stopped")
         self.assertTrue(panel.collaboration_label.isHidden())
         panel.deleteLater()
@@ -137,12 +140,24 @@ class StatusPanelTests(unittest.TestCase):
                     panel.collaboration_label.toolTip(),
                     (
                         f"{message}\nClick to reload the database."
-                        if state == "reconciliation_required"
+                        if state in {"reconciliation_required", "conflicted"}
                         else message
                     ),
                 )
                 self.assertFalse(panel.collaboration_label.isHidden())
         panel.deleteLater()
+
+    def test_a_conflict_during_an_unknown_commit_can_still_be_reloaded(self):
+        panel = StatusPanel()
+        self.addCleanup(panel.deleteLater)
+        requested = []
+        panel.reload_requested.connect(lambda: requested.append(True))
+        panel.set_collaboration_state("conflicted", "Session lost")
+        panel.set_collaboration_mutation_state("uncertain", 1, "Status unknown")
+        label = panel.collaboration_label
+        self.assertEqual(label.text(), STATUS_PANEL_STATUS_SQL_COMMIT_UNKNOWN)
+        QtTest.QTest.mouseClick(label, QtCore.Qt.MouseButton.LeftButton)
+        self.assertEqual(requested, [True])
 
     def test_pending_mutation_without_message_falls_back_to_connection_message(self):
         panel = StatusPanel()
@@ -286,7 +301,6 @@ class StatusPanelTests(unittest.TestCase):
             "disconnected",
             "credential_required",
             "read_only",
-            "conflicted",
         ):
             with self.subTest(state=state):
                 requested.clear()
@@ -473,6 +487,105 @@ class StatusPanelLockRefusalNoticeTests(unittest.TestCase):
                 self.assertEqual(self._shown(panel), "")
                 self.assertEqual(panel.collaboration_label.text(), before)
 
+    def test_a_notice_that_can_wait_is_shown_once_after_the_status(self):
+        for state, set_state in (
+            (
+                "reconciliation_required",
+                lambda panel, state: panel.set_collaboration_state(state, "Reload"),
+            ),
+            (
+                "uncertain",
+                lambda panel, state: panel.set_collaboration_mutation_state(
+                    state, 1, "Unknown"
+                ),
+            ),
+        ):
+            with self.subTest(state=state):
+                panel = self._panel()
+                set_state(panel, state)
+                panel.show_notice_when_free(self.HELD, lambda: True)
+                self.assertEqual(self._shown(panel), "")
+                panel.set_collaboration_mutation_state("", 0)
+                panel.set_collaboration_state("healthy")
+                self.assertEqual(self._shown(panel), self.HELD)
+                self.assertTrue(panel._lock_refusal_notice_timer.isActive())
+                panel._lock_refusal_notice_timer.timeout.emit()
+                set_state(panel, state)
+                panel.set_collaboration_mutation_state("", 0)
+                panel.set_collaboration_state("healthy")
+                self.assertEqual(self._shown(panel), "")
+
+    def test_a_notice_that_can_wait_is_shown_at_once_when_nothing_hides_it(self):
+        panel = self._panel()
+        panel.show_notice_when_free(self.HELD, lambda: True)
+        self.assertEqual(self._shown(panel), self.HELD)
+        panel.show_notice_when_free(self.HELD, lambda: True)
+        panel._lock_refusal_notice_timer.timeout.emit()
+        self.assertEqual(self._shown(panel), "")
+
+    def test_notices_that_can_wait_take_turns(self):
+        for hidden in (True, False):
+            with self.subTest(hidden=hidden):
+                panel = self._panel()
+                if hidden:
+                    panel.set_collaboration_state("conflicted", "Reload")
+                panel.show_notice_when_free(self.HELD, lambda: True)
+                panel.show_notice_when_free(self.OTHER, lambda: True)
+                panel.show_notice_when_free(self.HELD, lambda: False)
+                panel.set_collaboration_state("healthy")
+                self.assertEqual(self._shown(panel), self.HELD)
+                panel._lock_refusal_notice_timer.timeout.emit()
+                self.assertEqual(self._shown(panel), self.OTHER)
+                panel._lock_refusal_notice_timer.timeout.emit()
+                self.assertEqual(self._shown(panel), "")
+
+    def test_a_notice_that_can_wait_follows_a_refusal_and_a_dropped_change(self):
+        for show in ("show_lock_refusal_notice", "show_dropped_change_notice"):
+            with self.subTest(show=show):
+                panel = self._panel()
+                getattr(panel, show)(self.OTHER)
+                panel.show_notice_when_free(self.HELD, lambda: True)
+                self.assertEqual(self._shown(panel), self.OTHER)
+                panel._lock_refusal_notice_timer.timeout.emit()
+                self.assertEqual(self._shown(panel), self.HELD)
+
+    def test_a_notice_cut_off_by_a_more_important_status_returns_after_it(self):
+        panel = self._panel()
+        still_true = [True]
+        panel.show_notice_when_free(self.HELD, lambda: still_true[0])
+        panel.show_notice_when_free(self.OTHER, lambda: True)
+        panel.set_collaboration_state("conflicted", "Reload")
+        self.assertEqual(self._shown(panel), "")
+        panel.set_collaboration_state("healthy")
+        self.assertEqual(self._shown(panel), self.HELD)
+        panel.set_collaboration_state("conflicted", "Reload")
+        still_true[0] = False
+        panel.set_collaboration_state("healthy")
+        self.assertEqual(self._shown(panel), self.OTHER)
+
+    def test_a_notice_told_again_while_it_is_shown_returns_for_either_reason(self):
+        for reason in (0, 1):
+            with self.subTest(still_true=reason):
+                panel = self._panel()
+                still_true = {0, 1}
+                for told in (0, 1):
+                    panel.show_notice_when_free(
+                        self.HELD,
+                        lambda told=told, still_true=still_true: told in still_true,
+                    )
+                panel.set_collaboration_state("conflicted", "Reload")
+                still_true.discard(1 - reason)
+                panel.set_collaboration_state("healthy")
+                self.assertEqual(self._shown(panel), self.HELD)
+
+    def test_an_ordinary_notice_cut_off_does_not_return_as_one_that_can_wait(self):
+        panel = self._panel()
+        panel.show_notice_when_free(self.HELD, lambda: True)
+        panel.show_lock_refusal_notice(self.OTHER)
+        panel.set_collaboration_state("conflicted", "Reload")
+        panel.set_collaboration_state("healthy")
+        self.assertEqual(self._shown(panel), "")
+
     def test_a_dropped_connection_still_shows_the_notice(self):
         """2026-12-18: a network drop is a passing state, so the one message
         about a change that was not saved is shown, not hidden by it."""
@@ -640,8 +753,17 @@ class StatusPanelLockRefusalNoticeTests(unittest.TestCase):
             UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
             UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED,
         )
+        further = (
+            uncertain[1].replace("cleared", "cleared here and in other windows"),
+            uncertain[1].replace("cleared", "cleared in other windows"),
+            *(
+                f"{message} The data could not be read again, so what is shown may be "
+                "out of date."
+                for message in uncertain
+            ),
+        )
         for first, *others in (
-            *((message, self.HELD) for message in uncertain),
+            *((message, self.HELD) for message in (*uncertain, *further)),
             *((self.HELD, message) for message in uncertain),
             (uncertain[0], uncertain[0]),
             uncertain,

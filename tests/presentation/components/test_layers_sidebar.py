@@ -3,10 +3,13 @@ import unittest
 from unittest.mock import patch
 
 from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete
+from shiboken6 import delete, isValid
 
 from ost_visualizer.domain.entities.identity_refs import UsedItems
 from ost_visualizer.domain.entities.layer import BidLayer
+from ost_visualizer.presentation.components import (
+    layers_sidebar as layers_sidebar_module,
+)
 from ost_visualizer.presentation.components.layers_sidebar import BidLayersSidebar
 from ost_visualizer.presentation.texts import (
     LAYERS_SIDEBAR_MESSAGE_LAYER_ALREADY_EXISTS,
@@ -18,6 +21,7 @@ from PySide6.QtTest import QTest
 from ost_visualizer.presentation.texts import (
     LAYERS_SIDEBAR_TITLE_DUPLICATE_LAYER,
 )
+from tests.helpers.deletion_watch import DeletionWatch
 from tests.presentation.dialogs.master_data_support import (
     _app as _master_data_support__app,
 )
@@ -443,11 +447,12 @@ class LayersSidebarInteractionTests(unittest.TestCase):
 
     def test_a_new_layer_row_removed_by_closing_is_reported_lost(self):
         layers = [self._layer("1", "Old", 1)]
-        for name, end, lost in (
-            ("close", lambda sidebar: sidebar.set_interactive(False), 1),
-            ("reload", lambda sidebar: sidebar.load_layers(layers), 0),
-            ("stay open", lambda sidebar: sidebar.set_interactive(True), 0),
-            ("user leaves", lambda sidebar: sidebar._on_editor_closed(), 0),
+        for name, typed, end, lost in (
+            ("close", "New", lambda sidebar: sidebar.set_interactive(False), 1),
+            ("close empty", "", lambda sidebar: sidebar.set_interactive(False), 0),
+            ("reload", "New", lambda sidebar: sidebar.load_layers(layers), 0),
+            ("stay open", "New", lambda sidebar: sidebar.set_interactive(True), 0),
+            ("user leaves", "New", lambda sidebar: sidebar._on_editor_closed(), 0),
         ):
             with self.subTest(name):
                 sidebar = BidLayersSidebar(None)
@@ -457,6 +462,7 @@ class LayersSidebarInteractionTests(unittest.TestCase):
                 sidebar.load_layers(layers)
                 sidebar.set_interactive(True)
                 sidebar._on_add_clicked()
+                sidebar.table.itemWidget(sidebar._pending_new_item, 1).setText(typed)
                 end(sidebar)
                 self.assertEqual(len(reported), lost)
 
@@ -852,7 +858,7 @@ class LayersSidebarRowActionTests(unittest.TestCase):
         item.setText(1, " Walls ")
         self.assertEqual(renamed, [])
         item.setText(1, "Outer walls")
-        self.assertEqual(renamed, [("1", "Outer walls")])
+        self.assertEqual(renamed, [("1", "Outer walls", "Walls")])
 
     def test_a_reloaded_list_is_shown_and_painted(self):
         sidebar = self._sidebar()
@@ -901,7 +907,7 @@ class LayersSidebarRowActionTests(unittest.TestCase):
         ) as warning:
             sidebar.table.topLevelItem(0).setText(1, "WALLS")
         warning.assert_not_called()
-        self.assertEqual(renamed, [("1", "WALLS")])
+        self.assertEqual(renamed, [("1", "WALLS", "Walls")])
 
     def test_no_layer_is_selected_while_a_new_one_is_typed(self):
         sidebar = self._sidebar()
@@ -1030,6 +1036,47 @@ class LayersSidebarRowActionTests(unittest.TestCase):
                 self.assertEqual(sidebar.table.topLevelItemCount(), 4)
                 self.assertEqual(dropped, told)
 
+    def test_a_new_layer_is_scrolled_into_view(self):
+        layers = [BidLayer(str(uid), "7", str(uid), True, uid) for uid in range(80)]
+        added = BidLayer("new", "7", "Roof", True, 80)
+        for row, start in ((80, 30), (80, 0), (2, 60)):
+            for known_first in (True, False):
+                with self.subTest(row=row, start=start, known_first=known_first):
+                    sidebar = self._sidebar()
+                    sidebar.load_layers(layers)
+                    self.app.processEvents()
+                    table = sidebar.table
+                    table.verticalScrollBar().setValue(start)
+                    if known_first:
+                        sidebar.set_pending_selection("new")
+                    sidebar.load_layers([*layers[:row], added, *layers[row:]])
+                    if not known_first:
+                        sidebar.set_pending_selection("new")
+                    self.app.processEvents()
+                    shown = table.visualItemRect(table.topLevelItem(row))
+                    self.assertTrue(table.viewport().rect().contains(shown.center()))
+                    self.assertEqual(sidebar.selected_layer_uid(), "new")
+
+    def test_a_refresh_without_the_awaited_layer_keeps_the_place_and_the_selection(
+        self,
+    ):
+        layers = [BidLayer(str(uid), "7", str(uid), True, uid) for uid in range(80)]
+        sidebar = self._sidebar()
+        sidebar.load_layers(layers)
+        self.app.processEvents()
+        table = sidebar.table
+        for top_row, scroll in ((0, 30), (1, 30)):
+            with self.subTest(top_deleted=bool(top_row)):
+                table.verticalScrollBar().setValue(scroll)
+                sidebar.set_pending_selection("gone")
+                top = table.indexOfTopLevelItem(table.itemAt(1, 1))
+                sidebar.load_layers(
+                    [*layers[:top], *layers[top + 1 :]] if top_row else layers
+                )
+                self.app.processEvents()
+                self.assertEqual(table.verticalScrollBar().value(), scroll)
+                self.assertIsNone(sidebar.selected_layer_uid())
+
     def test_add_pressed_again_keeps_one_new_row_and_its_field(self):
         sidebar = self._sidebar()
         sidebar._on_add_clicked()
@@ -1096,10 +1143,28 @@ class TypedLayerNameTests(unittest.TestCase):
             table.topLevelItem(row).text(1) for row in range(table.topLevelItemCount())
         ]
 
+    def test_a_name_barely_changed_before_the_refresh_keeps_the_name_first_shown(self):
+        for typed in ("", " ", "Walls "):
+            with self.subTest(typed=typed):
+                sidebar, told = self.typing("rename", typed)
+                self.load(sidebar, name="By Bob")
+                self.assertEqual(self.editor(sidebar).text(), typed)
+                self.editor(sidebar).setText("Walls 2")
+                QTest.keyClick(self.editor(sidebar), QtCore.Qt.Key.Key_Return)
+                self.app.processEvents()
+                self.assertEqual(told, [("1", "Walls 2", "Walls")])
+
+    def test_the_name_of_one_layer_only_is_taken_over(self):
+        sidebar, _told = self.typing("rename")
+        sidebar.set_layer_name("1", "Oak")
+        self.assertEqual(
+            [layer.name for layer in sidebar.get_layers()], ["Oak", "Doors", "Roof"]
+        )
+
     def test_an_earlier_layer_that_is_saved_meanwhile_does_not_end_the_typing(self):
         for kind, saved in (
             ("new", ("Half typed", 2)),
-            ("rename", ("1", "Half typed")),
+            ("rename", ("1", "Half typed", "Walls")),
         ):
             for column in (0, 1):
                 with self.subTest(kind, column=column):
@@ -1114,9 +1179,119 @@ class TypedLayerNameTests(unittest.TestCase):
                     self.app.processEvents()
                     self.assertEqual(told, [saved])
 
+    def test_a_field_lives_until_its_taken_name_is_told_and_is_deleted_then(self):
+        for kind in ("new", "rename"):
+            for end in (
+                self.load,
+                BidLayersSidebar.clear,
+                BidLayersSidebar.show_unread,
+                BidLayersSidebar.close,
+            ):
+                with self.subTest(kind, end=end.__name__):
+                    sidebar, told = self.typing(kind, "Doors")
+                    editor = self.editor(sidebar)
+                    watch = DeletionWatch(editor)
+
+                    def meanwhile(*_args, panel=sidebar, end=end, watch=watch, **_kw):
+                        end(panel)
+                        watch.run_events_as_an_open_message()
+
+                    with patch.object(
+                        layers_sidebar_module, "show_warning", side_effect=meanwhile
+                    ) as warning:
+                        QTest.keyClick(editor, QtCore.Qt.Key.Key_Return)
+                        self.app.processEvents()
+                    warning.assert_called_once()
+                    self.assertFalse(watch.deleted)
+                    self.assertIsNone(self.editor(sidebar))
+                    self.assertFalse(isValid(editor))
+                    self.assertEqual(told, [])
+
+    def test_a_name_typed_after_a_refresh_under_the_message_of_a_taken_name_is_saved(
+        self,
+    ):
+        for kind, saved in (
+            ("new", ("Walls 2", 3)),
+            ("rename", ("1", "Walls 2", "Walls")),
+        ):
+            for refreshes in (0, 1, 2):
+                with self.subTest(kind, refreshes=refreshes):
+                    sidebar, told = self.typing(kind, "Doors")
+
+                    def refresh(*_args, panel=sidebar, count=refreshes, **_kwargs):
+                        for _refresh in range(count):
+                            self.load(panel)
+
+                    with (
+                        patch(
+                            "ost_visualizer.presentation.components.layers_sidebar.show_warning",
+                            side_effect=refresh,
+                        ) as warning,
+                        patch("sys.excepthook") as unhandled,
+                    ):
+                        QTest.keyClick(self.editor(sidebar), QtCore.Qt.Key.Key_Return)
+                        self.app.processEvents()
+                    warning.assert_called_once()
+                    unhandled.assert_not_called()
+                    self.assertIsNone(self.editor(sidebar))
+                    self.assertEqual(self.names(sidebar), ["Walls", "Doors", "Roof"])
+                    if kind == "new":
+                        sidebar.set_pending_selection("3")
+                        sidebar._on_add_clicked()
+                    else:
+                        sidebar._start_edit(0)
+                    self.editor(sidebar).setText("Walls 2")
+                    QTest.keyClick(self.editor(sidebar), QtCore.Qt.Key.Key_Return)
+                    self.app.processEvents()
+                    self.assertEqual(told, [saved])
+
+    def test_a_new_layer_is_told_once_when_the_right_to_edit_is_lost(self):
+        def close(sidebar):
+            sidebar.set_interactive(False)
+
+        for text, lost in (("New", ["lost"]), ("  ", []), (None, [])):
+            for later in (
+                close,
+                self.load,
+                BidLayersSidebar.drop_new_layer,
+                BidLayersSidebar.show_unread,
+                BidLayersSidebar.clear,
+            ):
+                with self.subTest(text=text, later=later.__name__):
+                    sidebar, told = self.typing("new", text)
+                    close(sidebar)
+                    self.assertEqual(told, lost)
+                    self.assertIsNone(self.editor(sidebar))
+                    self.assertEqual(self.names(sidebar), ["Walls", "Doors", "Roof"])
+                    later(sidebar)
+                    self.app.processEvents()
+                    self.assertEqual(told, lost)
+
+    def test_a_taken_name_is_not_told_again_when_the_right_is_lost_under_its_message(
+        self,
+    ):
+        for kind in ("new", "rename"):
+            with self.subTest(kind):
+                sidebar, told = self.typing(kind, "Doors")
+                with (
+                    patch(
+                        "ost_visualizer.presentation.components.layers_sidebar.show_warning",
+                        side_effect=lambda *_args, panel=sidebar, **_kwargs: (
+                            panel.set_interactive(False)
+                        ),
+                    ) as warning,
+                    patch("sys.excepthook") as unhandled,
+                ):
+                    QTest.keyClick(self.editor(sidebar), QtCore.Qt.Key.Key_Return)
+                    self.app.processEvents()
+                warning.assert_called_once()
+                unhandled.assert_not_called()
+                self.assertEqual(told, [])
+                self.assertEqual(self.names(sidebar), ["Walls", "Doors", "Roof"])
+
     def test_a_kept_name_follows_its_layer_to_another_row(self):
         for key, requested in (
-            (QtCore.Qt.Key.Key_Return, [("1", "New name")]),
+            (QtCore.Qt.Key.Key_Return, [("1", "New name", "Walls")]),
             (QtCore.Qt.Key.Key_Escape, []),
         ):
             with self.subTest(key=key):
@@ -1190,7 +1365,10 @@ class TypedLayerNameTests(unittest.TestCase):
                     self.assertEqual(told, [])
 
     def test_a_kept_name_is_saved_by_enter_and_given_up_by_escape(self):
-        for kind, saved in (("new", ("New name", 2)), ("rename", ("1", "New name"))):
+        for kind, saved in (
+            ("new", ("New name", 2)),
+            ("rename", ("1", "New name", "Walls")),
+        ):
             for key, requested in (
                 (QtCore.Qt.Key.Key_Return, [saved]),
                 (QtCore.Qt.Key.Key_Escape, []),
@@ -1205,6 +1383,29 @@ class TypedLayerNameTests(unittest.TestCase):
                     self.assertEqual(len(self.names(sidebar)), 3)
                     if not requested:
                         self.assertEqual(self.names(sidebar)[0], "By Bob")
+
+    def test_a_name_typed_over_a_new_name_keeps_the_name_it_was_typed_for(self):
+        sidebar, told = self.typing("rename", "New name")
+        for name in ("By Bob", "By Eve"):
+            self.load(sidebar, name=name)
+        QTest.keyClick(self.editor(sidebar), QtCore.Qt.Key.Key_Return)
+        self.app.processEvents()
+        self.assertEqual(told, [("1", "New name", "Walls")])
+
+    def test_a_name_typed_after_the_new_name_was_seen_replaces_that_name(self):
+        for typed in (None, "New name"):
+            with self.subTest(typed=typed):
+                sidebar, told = self.typing("rename", *filter(None, [typed]))
+                self.load(sidebar, name="By Bob")
+                if typed:
+                    QTest.keyClick(self.editor(sidebar), QtCore.Qt.Key.Key_Escape)
+                    self.app.processEvents()
+                    sidebar._start_edit(0)
+                self.assertEqual(self.editor(sidebar).text(), "By Bob")
+                self.editor(sidebar).setText("Next")
+                QTest.keyClick(self.editor(sidebar), QtCore.Qt.Key.Key_Return)
+                self.app.processEvents()
+                self.assertEqual(told, [("1", "Next", "By Bob")])
 
     def test_a_refresh_by_the_save_itself_does_not_open_the_field_again(self):
         for kind, signal in (("new", "layer_added"), ("rename", "layer_renamed")):

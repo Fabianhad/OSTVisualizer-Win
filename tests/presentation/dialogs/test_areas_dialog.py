@@ -49,6 +49,9 @@ from ost_visualizer.presentation.texts import (
     AREAS_DIALOG_TITLE_DUPLICATE_AREA,
     MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
 )
+from ost_visualizer.shared.texts import (
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+)
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
     MasterBidAreaPickerDialog as _master_data_support_MasterBidAreaPickerDialog,
@@ -1543,7 +1546,7 @@ class BidAreasRefusedSaveCloseTests(unittest.TestCase):
 
         def close():
             dialog.cleanup()
-            dialog.deleteLater()
+            delete(dialog)
 
         self.addCleanup(close)
         dialog.show()
@@ -1572,6 +1575,34 @@ class BidAreasRefusedSaveCloseTests(unittest.TestCase):
             self.warning.reset_mock()
             self.refused = True
             yield self._dialog(picker=picker, queued=queued), queued, close
+
+    def test_an_uncertain_save_closes_the_window_after_one_message(self):
+        error = RuntimeError(UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE)
+
+        def fail(changes):
+            self.saves.append([area.name for area in changes.new])
+            raise error
+
+        for picker in (False, True):
+            for name, save in (
+                ("by itself", lambda dialog: dialog.flush_pending_save()),
+                ("ok", lambda dialog: dialog.accept()),
+                ("title bar", lambda dialog: dialog.close()),
+            ):
+                with self._case(picker, False, name, None) as (dialog, _queued, _close):
+                    dialog._save_fn = fail
+                    dialog._on_new()
+                    dialog.tree.currentItem().setText(0, "North")
+                    save(dialog)
+                    self.warning.assert_called_once_with(
+                        dialog, AREAS_DIALOG_TITLE_BID_AREAS, str(error), error
+                    )
+                    self.assertFalse(dialog.isVisible())
+                    self.assertEqual(
+                        dialog.result(), QtWidgets.QDialog.DialogCode.Rejected
+                    )
+                    dialog.cleanup()
+                    self.assertEqual(self.saves, [["North"]])
 
     def test_closing_after_a_refused_ok_discards_the_typed_change(self):
         for case in self._cases():
@@ -1911,7 +1942,7 @@ class BidAreasTreeOrderTests(unittest.TestCase):
             bid_ref=BidRef("test.mdb", "bid-1"),
             **options,
         )
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(delete, dialog)
         self.addCleanup(dialog.cleanup)
         self.addCleanup(dialog.close)
         dialog.show()
@@ -2364,7 +2395,7 @@ class BidAreasDialogStateTests(unittest.TestCase):
                 has_license=has_license,
                 save_callbacks=BidAreasSaveCallbacks(**callbacks),
             )
-        self.addCleanup(lambda: isValid(dialog) and dialog.deleteLater())
+        self.addCleanup(lambda: isValid(dialog) and delete(dialog))
         self.addCleanup(lambda: isValid(dialog) and dialog.cleanup())
         return dialog
 

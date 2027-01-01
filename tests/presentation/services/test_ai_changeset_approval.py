@@ -716,6 +716,26 @@ class AsyncApplyTests(ApprovalTestCase):
         self.assertEqual(dialog.error_label.text(), "")
         self.assertEqual(self.errors, [])
 
+    def test_a_failure_keeps_its_code_for_the_ai_and_its_text_for_the_user(self):
+        for closed in (False, True):
+            with self.subTest(closed=closed):
+                uid, dialog = self.requested(_changeset())
+                dialog.accept_button.click()
+                if closed:
+                    dialog.close()
+                self.applier.complete(
+                    ApplyOutcome(
+                        False,
+                        None,
+                        "Only for the user.",
+                        "condition_folders_unreadable",
+                    )
+                )
+                failed = self.store.get(uid)
+                self.assertEqual(failed.failure_code, "condition_folders_unreadable")
+                self.assertNotIn("Only for the user.", repr(failed))
+                self.assertEqual(self.controller.last_error(uid), "Only for the user.")
+
     def test_a_completion_arriving_after_cleanup_is_still_recorded(self):
         uid, dialog = self.requested(_changeset())
         dialog.accept_button.click()

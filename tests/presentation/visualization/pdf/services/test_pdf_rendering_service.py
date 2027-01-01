@@ -148,6 +148,15 @@ class PdfRenderingRequestLifecycleTests(unittest.TestCase):
         renderer = BlockingRenderer()
         cache = PageCache()
         cache._get_renderer = lambda: renderer
+        in_flight_condition = cache._in_flight_condition
+        wait_for_notice = in_flight_condition.wait
+        second_request_waits = threading.Event()
+
+        def recorded_wait(timeout=None):
+            second_request_waits.set()
+            return wait_for_notice(timeout)
+
+        in_flight_condition.wait = recorded_wait
         service = PDFRenderingService(cache, num_workers=2)
         results = {}
 
@@ -172,6 +181,7 @@ class PdfRenderingRequestLifecycleTests(unittest.TestCase):
                 callback=collector("required"),
                 priority=RenderPriority.REQUIRED_PAGE,
             )
+            self.assertTrue(second_request_waits.wait(timeout=2.0))
             renderer.release.set()
             self.assertTrue(
                 _pump_until(app, lambda: {"prefetch", "required"} <= set(results))
@@ -181,6 +191,7 @@ class PdfRenderingRequestLifecycleTests(unittest.TestCase):
             self.assertEqual(renderer.page_calls, [("page.pdf", 0, 1.75, 0)])
             renderer.release.clear()
             renderer.started.clear()
+            second_request_waits.clear()
             frame_args = {
                 "file_path": "page.pdf",
                 "page_index": 0,
@@ -199,6 +210,7 @@ class PdfRenderingRequestLifecycleTests(unittest.TestCase):
                 priority=RenderPriority.VISIBLE_FRAME,
                 **frame_args,
             )
+            self.assertTrue(second_request_waits.wait(timeout=2.0))
             renderer.release.set()
             self.assertTrue(
                 _pump_until(app, lambda: {"frame-a", "frame-b"} <= set(results))
@@ -401,6 +413,27 @@ class PdfRenderingRequestLifecycleTests(unittest.TestCase):
         service.shutdown()
         self.assertIsNone(service._page_cache)
         self.assertEqual(service._worker_threads, [])
+
+    def test_shutdown_waits_three_seconds_at_most_for_a_stuck_worker(self):
+        timeouts = []
+
+        class StuckWorker:
+            alive = True
+
+            def join(self, timeout=None):
+                timeouts.append(timeout)
+
+            def is_alive(self):
+                return self.alive
+
+        worker = StuckWorker()
+        service = PDFRenderingService(PageCache(), num_workers=0)
+        service._worker_threads = [worker]
+        with self.assertLogs(_SERVICE_LOGGER, level="ERROR"):
+            service.shutdown()
+        self.assertEqual(timeouts, [3.0])
+        worker.alive = False
+        service.shutdown()
 
     def test_workers_are_registered_live_daemon_threads_that_shutdown_joins(self):
         service = PDFRenderingService(PageCache(), num_workers=2)
@@ -624,6 +657,34 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
         self.assertNotEqual(result.image.pixelColor(0, 0).name(), "#ff0000")
         self.assertEqual(len(renderer.page_calls), 1)
 
+    def test_tinted_results_carry_the_exact_tint_colour(self):
+        service = self._service(SolidRenderer())
+        page = Page(
+            uid="p1", name="P1", image_path="page.pdf", overlay_image_path="o.pdf"
+        )
+        submissions = {
+            "page": lambda callback: service.render_page_async(
+                "page.pdf", 0, 1.0, 0, callback, tint_rgb=(80, 80, 255)
+            ),
+            "frame": lambda callback: service.render_frame_async(
+                "page.pdf",
+                0,
+                1.0,
+                0,
+                RenderFrame(0.0, 0.0, 10.0, 10.0),
+                callback,
+                tint_rgb=(80, 80, 255),
+            ),
+            "overlay": lambda callback: service.render_overlay_async(
+                page, 2, 0, 1.0, callback
+            ),
+        }
+        for name, submit in submissions.items():
+            with self.subTest(request=name):
+                result = self._run(submit)
+                self.assertTrue(result.success)
+                self.assertEqual(result.image.pixelColor(0, 0).name(), "#5050ff")
+
     def test_pdf_text_request_returns_text_runs_and_page_info(self):
         service = self._service(SolidRenderer())
         result = self._run(
@@ -734,6 +795,34 @@ class PdfRenderingRequestExecutionTests(unittest.TestCase):
         }
         values.update(overrides)
         return RenderRequest(**values)
+
+    def test_requests_tell_the_cache_whether_to_wait_for_matching_work(self):
+        service = self._service(SolidRenderer(), num_workers=0)
+        tint = (80, 80, 255)
+        for request_type, tint_rgb, cache_method in (
+            ("page", None, "get_page"),
+            ("tinted_page", tint, "get_tinted_page"),
+            ("frame", None, "get_frame"),
+            ("overlay", None, "get_page"),
+            ("overlay", tint, "get_tinted_page"),
+        ):
+            for wait in (True, False):
+                with (
+                    self.subTest(type=request_type, tint=tint_rgb, wait=wait),
+                    mock.patch.object(
+                        service._page_cache,
+                        cache_method,
+                        return_value=_solid_image("red"),
+                    ) as cached,
+                ):
+                    result = service._execute_render(
+                        self._bare_request(
+                            request_type, tint_rgb=tint_rgb, wait_for_in_flight=wait
+                        )
+                    )
+                    self.assertTrue(result.success)
+                    cached.assert_called_once()
+                    self.assertIs(cached.call_args.kwargs["wait_for_in_flight"], wait)
 
     def test_unknown_request_type_fails_explicitly(self):
         service = self._service(SolidRenderer(), num_workers=0)

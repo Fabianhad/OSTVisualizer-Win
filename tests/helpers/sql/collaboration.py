@@ -474,8 +474,12 @@ class _Reconciliation:
     def damaged_bid(self, _database_id):
         return None
 
+    def forget_damaged_shared_rows(self, database_id):
+        self.forgotten.append(database_id)
+
     def __init__(self):
         self.batches = []
+        self.forgotten = []
         self.projection_barriers = []
         self.result = True
         self.failure_kind = None

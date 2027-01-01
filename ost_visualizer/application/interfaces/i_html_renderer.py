@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -41,6 +42,7 @@ class HtmlRenderRequest:
     subtitle: str = ""
     show_edges: bool = False
     show_tower_crane: bool = True
+    on_page_without_drawing: Callable[[str], None] | None = None
 
 
 class IHtmlRenderer(Protocol):

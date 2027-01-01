@@ -5,15 +5,18 @@ import time
 import unittest
 import uuid
 from dataclasses import replace
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     CollaborationMutationType,
+    ConcurrencyToken,
     MutationOutcomeStatus,
     QueuedMutationRequest,
     ResourceRef,
     SynchronizationState,
 )
+from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_database_catalog import (
     DatabaseCatalogError,
 )
@@ -23,9 +26,11 @@ from ost_visualizer.shared.texts import (
 from tests.helpers.sql import two_session_model
 from tests.helpers.sql.two_session_model import (
     BID,
+    ManualClock,
     ModelDatabase,
     ModelRefusal,
     ModelStore,
+    ModelVersionReader,
     Turnstile,
     TwoSessionModel,
     collection,
@@ -495,6 +500,211 @@ class ModelInvariantTests(unittest.TestCase):
             violations, _model = run_sequence([(0, "wait", 0, 1)])
         self.assertEqual(violations, ["differs", "left", "unanswered", "unanswered"])
         self.assertEqual(run_sequence([(0, "wait", 0, 1)])[0], [])
+
+
+class ModelReportTests(unittest.TestCase):
+    """What a hunt relies on: every action does its work, and nothing that
+    went wrong while a sequence ran is left out of its result."""
+
+    def _open_model(self, *names):
+        model = TwoSessionModel()
+        self.addCleanup(model.close)
+        model.seed_bid()
+        clients = [model.add_client(name) for name in names]
+        for client in clients:
+            model.open(client)
+        self.assertTrue(model.settle())
+        return (model, *clients)
+
+    def test_a_client_that_does_not_come_to_rest_is_named_before_and_after_reload(self):
+        for settles, told in (
+            ((False, True, True), ["STUCK before Reload: B"]),
+            (
+                (False, False, True),
+                ["STUCK before Reload: B", "STUCK after Reload: B"],
+            ),
+        ):
+            with (
+                self.subTest(settles=settles),
+                patch.object(TwoSessionModel, "settle", side_effect=settles),
+                patch.object(
+                    TwoSessionModel, "quiet", lambda _model, client: client.name == "A"
+                ),
+            ):
+                found, _model = run_sequence([])
+                self.assertEqual([text.split(": state=")[0] for text in found], told)
+
+    def test_a_background_message_and_a_failed_close_are_in_the_result(self):
+        close = TwoSessionModel.close
+
+        def tell(_model, client, _name, _choice):
+            client.background_dialogs.append("change lost")
+
+        with (
+            patch("tests.helpers.sql.two_session_model.perform", tell),
+            patch.object(
+                TwoSessionModel, "close", lambda model: [*close(model), "not closed"]
+            ),
+        ):
+            found, _model = run_sequence([(1, "wait", 0, 0)])
+        self.assertEqual(found, ["B: background dialogs ['change lost']", "not closed"])
+
+    def test_closing_names_a_client_that_fails_or_never_ends(self):
+        model, failing, endless = self._open_model("A", "B")
+        shut_down = failing.coordinator.request_shutdown
+        failing.coordinator.request_shutdown = lambda done: shut_down(
+            lambda _success, _message: done(False, "still busy")
+        )
+        pump_until = endless.dispatcher.pump_until
+        endless.dispatcher.pump_until = lambda *args: pump_until(*args) and False
+        self.assertEqual(
+            model.close(),
+            ["A: shutdown failed: still busy", "B: shutdown did not complete"],
+        )
+
+    def test_a_read_stops_at_its_limit_and_says_how_far_it_came(self):
+        database = ModelDatabase()
+        database.server.start("session-a")
+        for name in ("one", "two", "three"):
+            database.commit(
+                "session-a", _request(), [("create", "condition", {"name": name})]
+            )
+        store = ModelStore(database)
+        first = store.poll_changes("model", 0, 1, "session-b").observed_batch
+        self.assertEqual({change.commit_version for change in first.changes}, {1})
+        self.assertEqual(first.delivered_through_version, 1)
+        self.assertEqual(first.high_water_version, 3)
+        rest = store.poll_changes("model", 1, 100, "session-b").observed_batch
+        self.assertEqual({change.commit_version for change in rest.changes}, {2, 3})
+        self.assertEqual(rest.delivered_through_version, 3)
+
+    def test_a_new_session_waits_until_the_network_is_back(self):
+        store = ModelStore(ModelDatabase(), "Ann", "PC-1")
+        store.clock = ManualClock()
+        waits = []
+
+        def wait():
+            waits.append(store.clock.now)
+            store.clock.now += 1
+
+        store.offline_gate = lambda: SimpleNamespace(wait=wait)
+        store.go_offline(3)
+        store.start_session("model", "session-a", "instance", "me", "here", "1.0")
+        self.assertEqual(len(waits), 3)
+        identity = store.database.identities["session-a"]
+        self.assertEqual((identity.user, identity.computer), ("Ann", "PC-1"))
+
+    def test_selection_actions_take_use_and_give_back_the_lock(self):
+        model, client = self._open_model("A")
+        perform(model, client, "select", 1)
+        self.assertTrue(model.settle())
+        (selected,) = client.leases
+        self.assertEqual(list(model.database.lock_rows()), [selected])
+        perform(model, client, "move_selected", 42)
+        self.assertTrue(model.settle())
+        self.assertEqual(model.database.rows[selected]["x"], 42)
+        perform(model, client, "deselect", 0)
+        self.assertTrue(model.settle())
+        self.assertEqual((client.leases, model.database.lock_rows()), ({}, {}))
+
+    def test_annotation_page_and_layer_order_actions_write_their_rows(self):
+        model, client = self._open_model("A")
+
+        def rows(kind, field):
+            return [
+                model.database.rows[(kind, uid)].get(field)
+                for uid in model.database.live(kind)
+            ]
+
+        for name, kind, field, expected in (
+            ("create_annotation", "annotation", "text", ["Note", "T4"]),
+            ("edit_annotation", "annotation", "name", ["R4", None]),
+            ("delete_annotation", "annotation", "text", ["T4"]),
+            ("create_page", "page", "name", ["P0", "P1", "N4"]),
+            ("reorder_layers", "layer", "order", [1, 0]),
+        ):
+            with self.subTest(action=name):
+                perform(model, client, name, 5 if name == "reorder_layers" else 4)
+                self.assertTrue(model.settle())
+                self.assertEqual(rows(kind, field), expected)
+        self.assertEqual(len(_live_values(model)["takeoff"]), 3)
+
+    def test_fault_actions_arm_the_fault_they_name(self):
+        model, client = self._open_model("A")
+        for choice, armed in ((0, ("local", "refuse")), (5, ("full", "raise"))):
+            perform(model, client, "fault_projection", choice)
+            self.assertEqual(client.reconciliation.fail_next.pop(), armed)
+        perform(model, client, "fault_poll", 0)
+        (error,) = client.store.faults["poll_changes"]
+        self.assertIsInstance(error, OSError)
+        client.store.faults.clear()
+        for name in ("lost_reply", "fail_after_lock"):
+            perform(model, client, f"fault_{name}", 0)
+            self.assertEqual(client.next_fault, name)
+        client.next_fault = None
+
+    def test_a_sleeping_client_does_nothing_while_the_other_works_on(self):
+        model, sleeper, other = self._open_model("A", "B")
+        start = model.clock.now
+        with (
+            patch.object(sleeper, "step") as asleep,
+            patch.object(other, "step") as awake,
+        ):
+            perform(model, sleeper, "sleep", 0)
+        asleep.assert_not_called()
+        self.assertEqual(awake.call_count, 12)
+        self.assertEqual(model.clock.now - start, 60.0)
+
+    def test_reload_and_close_reopen_start_again(self):
+        model, client = self._open_model("A")
+        reload_asked = Mock()
+        client.events.subscribe(AppEvents.DATABASE_REFRESHED, reload_asked)
+        perform(model, client, "reload", 0)
+        reload_asked.assert_called_once_with(file_path=client.database_id)
+        self.assertTrue(model.settle())
+        before = client.runtime().session.session_id
+        client.reconciliation.local[("page", "ghost")] = {"version": 1}
+        perform(model, client, "close_reopen", 0)
+        self.assertTrue(model.settle())
+        self.assertNotEqual(client.runtime().session.session_id, before)
+        self.assertEqual(client.reconciliation.local, model.database.snapshot())
+
+    def test_a_client_is_not_quiet_with_a_message_a_delivery_or_a_state_left(self):
+        model, client = self._open_model("A")
+        self.assertTrue(model.quiet(client))
+        client.dispatcher._queue.put((Mock(), None))
+        self.assertFalse(model.quiet(client))
+        client.dispatcher._queue.get_nowait()
+        with patch.object(client.runtime(), "pending_delivery", True):
+            self.assertFalse(model.quiet(client))
+        with patch.object(client, "state", return_value="offline"):
+            self.assertFalse(model.quiet(client))
+        self.assertTrue(model.quiet(client))
+
+    def test_a_session_sees_the_locks_of_others_and_not_its_own(self):
+        database = ModelDatabase()
+        store = ModelStore(database)
+        for name in ("one", "two"):
+            store.start_session("model", f"session-{name}", name, "", "", "1.0")
+            store.acquire_locks(
+                "model", f"session-{name}", (entity("takeoff", name),), "edit"
+            )
+        listed = store.list_locks("model", "session-one")
+        self.assertEqual([lock.resource for lock in listed], [entity("takeoff", "two")])
+
+    def test_a_deleted_row_still_tells_the_version_that_deleted_it(self):
+        database = ModelDatabase()
+        uid = database.seed("takeoff", {"x": 0})
+        database.server.start("session-a")
+        resource = entity("takeoff", uid)
+        database.commit(
+            "session-a", _request(resource), [("delete", resource.lease_identity, None)]
+        )
+        versions, deleted = ModelVersionReader(database).read_resource_states(
+            "model", (resource,)
+        )
+        self.assertEqual(deleted, {resource})
+        self.assertEqual(versions, {resource: ConcurrencyToken((1).to_bytes(8, "big"))})
 
 
 if __name__ == "__main__":

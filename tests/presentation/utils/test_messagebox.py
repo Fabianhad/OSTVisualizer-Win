@@ -664,6 +664,36 @@ class ShowErrorTests(unittest.TestCase):
             "Layer 12 rename refused [shown: Rename: Failed to rename the layer.]",
         )
 
+    def test_a_given_log_text_replaces_the_shown_text_and_the_exception(self):
+        for helper, static in ((show_error, "critical"), (show_warning, "warning")):
+            for shutting_down in (False, True):
+                with (
+                    self.subTest(static, shutting_down=shutting_down),
+                    patch.object(
+                        messagebox,
+                        "application_shutting_down",
+                        return_value=shutting_down,
+                    ),
+                    patch.object(QtWidgets.QMessageBox, static) as box,
+                    self.assertLogs(CALLER_LOGGER, "DEBUG") as logs,
+                ):
+                    helper(
+                        None,
+                        "Import",
+                        'The condition "Smith" is invalid.',
+                        _raised("Smith"),
+                        context="Failed import: RuntimeError",
+                        context_only=True,
+                    )
+                    self.assertEqual(box.call_count, 0 if shutting_down else 1)
+                    note = messagebox._NOT_SHOWN_NOTE if shutting_down else ""
+                    (record,) = logs.records
+                    self.assertEqual(
+                        record.getMessage(), f"Failed import: RuntimeError{note}"
+                    )
+                    self.assertEqual(record.levelno, logging.ERROR)
+                    self.assertIsNone(record.exc_info)
+
     def test_an_explicit_logger_receives_the_record(self):
         named = logging.getLogger("tests.error_dialogs.explicit")
         with (

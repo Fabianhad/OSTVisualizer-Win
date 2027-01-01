@@ -3,6 +3,7 @@ import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from enum import StrEnum
+from weakref import WeakSet
 
 from ...application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
@@ -18,6 +19,7 @@ from ...application.dtos.collaboration_resource_catalog import (
     CollaborationResourceFamily,
 )
 from ...application.events.app_events import AppEvents
+from ...domain.entities.file_state import normalize_path
 from ...domain.entities.identity_refs import BidRef
 from ..texts import (
     UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE,
@@ -179,7 +181,20 @@ class UndoRedoService:
         self._forward_mutations: dict[str, ForwardMutationToken] = {}
         self._next_forward_sequence = 1
         self._history_generation = 0
+        self._main_history: UndoRedoService | None = None
+        self._window_histories: WeakSet[UndoRedoService] = WeakSet()
+        self._find_bid_guid: Callable[[BidRef], str | None] | None = None
+        self._active_bid_guid: str | None = None
         self.logger = logger or logging.getLogger(__name__)
+
+    def join_main_window(
+        self,
+        main_history: "UndoRedoService",
+        find_bid_guid: Callable[[BidRef], str | None] | None = None,
+    ) -> None:
+        self._main_history = main_history
+        self._find_bid_guid = find_bid_guid
+        main_history._window_histories.add(self)
 
     def set_write_guard(self, guard: Callable[[], bool]) -> None:
         self._is_write_allowed = guard
@@ -200,6 +215,23 @@ class UndoRedoService:
         if bid_ref != self._active_bid_ref:
             self.clear()
             self._active_bid_ref = bid_ref
+            self._active_bid_guid = None
+            self._drop_steps_of_a_replaced_bid()
+        self.drop_steps_of_replaced_bids()
+
+    def drop_steps_of_replaced_bids(self) -> None:
+        for history in tuple(self._window_histories):
+            history._drop_steps_of_a_replaced_bid()
+
+    def _drop_steps_of_a_replaced_bid(self) -> None:
+        if self._find_bid_guid is None or self._active_bid_ref is None:
+            return
+        guid = self._find_bid_guid(self._active_bid_ref)
+        if guid in (None, self._active_bid_guid):
+            return
+        if self._active_bid_guid is not None:
+            self.clear()
+        self._active_bid_guid = guid
 
     def undo_label(self) -> str:
         return self._undo_stack[-1].label if self._undo_stack else ""
@@ -749,9 +781,7 @@ class UndoRedoService:
             operation(complete)
         except (ActiveBidLockedError, HistoryStepRefusedError) as error:
             refusal = self._refused_submission(entry.bid_ref, error)
-            self._history_transition_pending = False
-            entry.state = MutationHistoryState.READY
-            self._notify_change()
+            self._end_failed_submission(entry, error)
             tell_loss(refusal)
             return False
         except Exception as exc:
@@ -770,11 +800,20 @@ class UndoRedoService:
                 )
             else:
                 self.logger.exception("Error while submitting history mutation")
-            self._history_transition_pending = False
-            entry.state = MutationHistoryState.READY
-            self._notify_change()
+            self._end_failed_submission(entry, exc)
             return False
         return True
+
+    def _end_failed_submission(
+        self, entry: MutationHistoryEntry, error: Exception
+    ) -> None:
+        self._history_transition_pending = False
+        entry.state = MutationHistoryState.READY
+        if isinstance(error, (HistoryTargetUnavailableError, HistoryStepRefusedError)):
+            self._redo_stack[:] = [
+                item for item in self._redo_stack if item is not entry
+            ]
+        self._notify_change()
 
     def _refused_submission(
         self, bid_ref: BidRef, error: ActiveBidLockedError | HistoryStepRefusedError
@@ -798,10 +837,24 @@ class UndoRedoService:
             else UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE
         )
 
+    def clear_after_uncertain_save(self, database_id: str) -> tuple[bool, bool]:
+        main = self._main_history or self
+        histories = list(main._window_histories)
+        shown = main._active_bid_ref
+        if shown is not None and normalize_path(shown.file_path) == normalize_path(
+            database_id
+        ):
+            histories.append(main)
+        cleared = [history for history in histories if history._holds_steps()]
+        for history in histories:
+            history.clear()
+        return self in cleared, any(history is not self for history in cleared)
+
+    def _holds_steps(self) -> bool:
+        return bool(self._undo_stack or self._redo_stack or self._forward_mutations)
+
     def clear(self) -> None:
-        had_history = bool(
-            self._undo_stack or self._redo_stack or self._forward_mutations
-        )
+        had_history = self._holds_steps()
         for entry in (*self._undo_stack, *self._redo_stack):
             for target in (
                 *entry.takeoff_targets,

@@ -1,7 +1,9 @@
 from dataclasses import dataclass
 
 from PySide6 import QtCore, QtWidgets
+from shiboken6 import isValid
 
+from ...application.events.app_events import AppEvents
 from ...domain.entities.cover_sheet import JobStatus
 from ..config import (
     JOB_STATUSES_BUTTON_WIDTH,
@@ -45,6 +47,9 @@ class JobStatusesDialogCallbacks:
     save_fn: object = None
     save_async_fn: object = None
     used_uids_fn: object = None
+    reload_fn: object = None
+    event_bus: object = None
+    database_id: str = ""
 
 
 _NO_CALLBACKS = JobStatusesDialogCallbacks()
@@ -72,16 +77,10 @@ class JobStatusesDialog(BasePickerDialog):
         menu_mode: bool = False,
         callbacks: JobStatusesDialogCallbacks = _NO_CALLBACKS,
     ):
-        items = [
-            {
-                "uid": js.uid,
-                "name": js.name,
-                "locked": js.locked,
-                "sequence": js.sequence,
-                "is_new": False,
-            }
-            for js in (job_statuses or [])
-        ]
+        self._event_bus = callbacks.event_bus
+        self._database_id = callbacks.database_id
+        self._reload_fn = callbacks.reload_fn
+        items = [self._stored_record(js) for js in job_statuses or []]
         super().__init__(
             icon_provider,
             parent,
@@ -101,7 +100,7 @@ class JobStatusesDialog(BasePickerDialog):
             accept_requires_selection=not menu_mode,
         )
         self._menu_mode = menu_mode
-        self._stored_rows = [(js.uid, js.name, js.locked) for js in job_statuses or []]
+        self._stored_rows = self._rows_of(job_statuses or [])
         self._header_controller = PersistentHeaderController(
             self.tree,
             "job_statuses",
@@ -116,6 +115,108 @@ class JobStatusesDialog(BasePickerDialog):
             _DIALOG_WINDOW_STATE_KEY,
             QtCore.QSize(JOB_STATUSES_WINDOW_WIDTH, JOB_STATUSES_WINDOW_HEIGHT),
         )
+        if callbacks.event_bus is not None:
+            callback = self._on_master_data_changed
+            callbacks.event_bus.subscribe(
+                AppEvents.REMOTE_MASTER_DATA_CHANGED, callback
+            )
+            self.destroyed.connect(
+                lambda: callbacks.event_bus.unsubscribe(
+                    AppEvents.REMOTE_MASTER_DATA_CHANGED, callback
+                )
+            )
+
+    @staticmethod
+    def _stored_record(status: JobStatus) -> _StatusRecord:
+        return {
+            "uid": status.uid,
+            "name": status.name,
+            "locked": status.locked,
+            "sequence": status.sequence,
+            "is_new": False,
+        }
+
+    @staticmethod
+    def _rows_of(job_statuses: list[JobStatus]) -> list[tuple[str, str, bool]]:
+        return [(js.uid, js.name, js.locked) for js in job_statuses]
+
+    def _on_master_data_changed(self, database_id: str = "", families=()) -> None:
+        if (
+            not isValid(self)
+            or database_id != self._database_id
+            or "job_statuses" not in families
+        ):
+            return
+        job_statuses = self._reload_fn()
+        if job_statuses is not None:
+            self.refresh_job_statuses(job_statuses)
+
+    def _shown_uids(self) -> list[str]:
+        return [
+            self.tree.topLevelItem(i).data(1, self._UID_ROLE)
+            for i in range(self.tree.topLevelItemCount())
+        ]
+
+    def refresh_job_statuses(self, job_statuses: list[JobStatus]) -> None:
+        if self._save_done:
+            return
+        shown = self._shown_uids()
+        rows = {uid: self.tree.topLevelItem(i) for i, uid in enumerate(shown)}
+        new_uids = [s["uid"] for s in self._items if s["is_new"]]
+        opened = {uid: (name, locked) for uid, name, locked in self._stored_rows}
+        stored = {js.uid: js for js in job_statuses}
+        order_changed = shown != [uid for uid in opened if uid in rows] + new_uids
+        current = self.tree.currentItem()
+        current_uid = current.data(1, self._UID_ROLE) if current else None
+        selected_uids = {
+            item.data(1, self._UID_ROLE) for item in self.tree.selectedItems()
+        }
+        blocker = QtCore.QSignalBlocker(self.tree)
+        for uid, item in rows.items():
+            if uid not in stored and uid not in new_uids:
+                self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(item))
+        self._items = [s for s in self._items if s["is_new"] or s["uid"] in stored]
+        for uid, js in stored.items():
+            record = self._record_by_uid(uid)
+            if record is None:
+                record = self._stored_record(js)
+                self._items.append(record)
+                rows[uid] = self._add_tree_item(record)
+                continue
+            name, locked = opened[uid]
+            if record["name"] == name != js.name:
+                record["name"] = js.name
+                rows[uid].setText(1, js.name)
+            if record["locked"] == locked != js.locked:
+                record["locked"] = js.locked
+                self._install_lock_checkbox(rows[uid], record)
+        if not order_changed:
+            for place, uid in enumerate([*stored, *new_uids]):
+                item = rows[uid]
+                if self.tree.topLevelItem(place) is not item:
+                    self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(item))
+                    self.tree.insertTopLevelItem(place, item)
+                    self._install_lock_checkbox(item, self._record_by_uid(uid))
+        self._stored_rows = self._rows_of(job_statuses)
+        if self.tree.currentItem() is not rows.get(current_uid):
+            self.tree.setCurrentItem(
+                rows[current_uid] if self._record_by_uid(current_uid) else None
+            )
+        for uid in self._shown_uids():
+            rows[uid].setSelected(uid in selected_uids)
+        if not self._interactive:
+            self._set_extra_interactive(False)
+        del blocker
+        self._on_find_changed(self.edit_find.text())
+
+    def _on_cleanup(self) -> None:
+        if self._event_bus is not None:
+            self._event_bus.unsubscribe(
+                AppEvents.REMOTE_MASTER_DATA_CHANGED, self._on_master_data_changed
+            )
+            self._event_bus = None
+        self._reload_fn = None
+        super()._on_cleanup()
 
     def _configure_tree(self) -> None:
         self.tree.setColumnCount(2)

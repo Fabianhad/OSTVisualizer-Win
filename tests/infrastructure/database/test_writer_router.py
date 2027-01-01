@@ -1,3 +1,4 @@
+import contextlib
 import os
 import unittest
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     MutationOutcomeStatus,
+    PlanTakeoffOwnership,
     ResourceRef,
     SynchronizationConflictKind,
 )
@@ -16,6 +18,7 @@ from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
     InsertAnnotationSpec,
 )
 from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
     DatabaseWriteError,
 )
 from ost_visualizer.application.services.database_session_registry import (
@@ -105,6 +108,15 @@ class _RecordingCursor:
 
     def fetchone(self):
         return next(self._rows, None)
+
+
+class _DiscardingConnections(_cleanup_support__AccessTransactionConnections):
+    def __init__(self):
+        super().__init__()
+        self.discarded = []
+
+    def discard_database(self, database_id):
+        self.discarded.append(database_id)
 
 
 class AccessSettingsTableReferenceTests(unittest.TestCase):
@@ -293,6 +305,27 @@ class WriterRouterSqlCleanupTests(unittest.TestCase):
             (("5", "rect"),),
             takeoff_ownership=(),
         )
+
+    def test_plan_item_preflight_passes_the_takeoff_ownership_to_both_backends(self):
+        registry, descriptor = _sql_descriptor_registry()
+        writer = DatabaseProjectWriter(object(), registry, object(), object())
+        ownership = (PlanTakeoffOwnership("2", "10", "20", "0", "0"),)
+        for locator, backend in (
+            ("example.mdb", MdbWriter),
+            (descriptor.database_id, SqlProjectWriter),
+        ):
+            with (
+                self.subTest(backend=backend.__name__),
+                patch.object(
+                    backend, "verify_plan_items_exist", autospec=True
+                ) as verify,
+            ):
+                writer.verify_plan_items_exist(
+                    locator, "1", ("2",), (), takeoff_ownership=ownership
+                )
+                verify.assert_called_once_with(
+                    writer, locator, "1", ("2",), (), takeoff_ownership=ownership
+                )
 
     def test_sql_writer_batch_keeps_each_identity_deferred(self):
         registry = DatabaseDescriptorRegistry()
@@ -1092,6 +1125,49 @@ class WriterRouterSqlCleanupTests(unittest.TestCase):
         self.assertEqual(result.value, "recorded")
         self.assertEqual(result.resulting_versions, {})
         self.assertEqual(connections.connection_value.commits, 1)
+
+    def test_a_failed_access_commit_is_uncertain_and_drops_the_connection(self):
+        connections = _DiscardingConnections()
+        writer = DatabaseProjectWriter(
+            connections, DatabaseDescriptorRegistry(), object(), object()
+        )
+        refused = pyodbc.Error("HY000", "disk or network error")
+        with (
+            patch.object(connections.connection_value, "commit", side_effect=refused),
+            self.assertRaises(DatabaseCommitError) as raised,
+        ):
+            writer.execute(
+                _cleanup_support_DatabaseMutationRequest(
+                    database_id="example.mdb", session_id=None
+                ),
+                lambda _recorder: "done",
+            )
+        self.assertEqual(raised.exception.args, ("HY000",))
+        self.assertEqual(connections.discarded, ["example.mdb"])
+
+    def test_a_caught_access_refusal_is_a_refused_write_not_a_failed_commit(self):
+        connections = _DiscardingConnections()
+        writer = DatabaseProjectWriter(
+            connections, DatabaseDescriptorRegistry(), object(), object()
+        )
+        refused = pyodbc.DataError("22018", "type mismatch")
+
+        def operation(_recorder):
+            with contextlib.suppress(pyodbc.Error), writer._connection("example.mdb"):
+                raise refused
+            return "done"
+
+        with self.assertRaises(DatabaseWriteError) as raised:
+            writer.execute(
+                _cleanup_support_DatabaseMutationRequest(
+                    database_id="example.mdb", session_id=None
+                ),
+                operation,
+            )
+        self.assertIs(raised.exception.__cause__, refused)
+        self.assertEqual(connections.connection_value.commits, 0)
+        self.assertEqual(connections.connection_value.rollbacks, 1)
+        self.assertEqual(connections.discarded, [])
 
 
 class WriterRouterDatabaseDescriptorTests(unittest.TestCase):

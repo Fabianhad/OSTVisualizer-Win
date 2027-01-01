@@ -10,7 +10,7 @@ from unittest.mock import patch
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from shiboken6 import delete
+from shiboken6 import delete, isValid
 
 from ost_visualizer.application.dtos.condition_summary_dtos import (
     ConditionSummaryGrouping,
@@ -35,6 +35,11 @@ from ost_visualizer.presentation.components.conditions_sidebar import Conditions
 from ost_visualizer.presentation.managers.icon_manager import IconId, IconManager
 from ost_visualizer.presentation.managers.shortcut_manager import ShortcutManager
 from ost_visualizer.presentation.texts import (
+    CONDITIONS_SIDEBAR_LABEL_COPY,
+    CONDITIONS_SIDEBAR_LABEL_DELETE,
+    CONDITIONS_SIDEBAR_LABEL_GROUP_BY_TYPE,
+    CONDITIONS_SIDEBAR_LABEL_PASTE,
+    CONDITIONS_SIDEBAR_LABEL_RENAME,
     CONDITIONS_SIDEBAR_TITLE_DUPLICATE_CONDITION,
     CONDITIONS_SIDEBAR_TITLE_DUPLICATE_FOLDER,
     CONDITIONS_SIDEBAR_TOOLTIP_NEW_FOLDER,
@@ -51,6 +56,7 @@ from ost_visualizer.presentation.utils.persistent_header import (
 )
 from ost_visualizer.presentation.utils.theme import get_app_disabled_text_color
 from tests.helpers.child_environment import isolated_child_environment
+from tests.helpers.deletion_watch import DeletionWatch
 from tests.helpers.workspace_state import make_workspace_state_model
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -3776,6 +3782,379 @@ class ConditionsSidebarTypedNameTests(unittest.TestCase):
                     QTest.keyClick(editor, Qt.Key.Key_Return)
                     self.app.processEvents()
                     self.assertEqual(told, [(uid, "New name")])
+
+    def right_click(self, sidebar, place, choose=None):
+        viewport = sidebar.tree.viewport()
+        menus = []
+
+        def execute(menu, _position):
+            menus.append(menu)
+            if choose:
+                (action,) = [a for a in menu.actions() if a.text() == choose]
+                self.assertTrue(action.isEnabled())
+                action.trigger()
+
+        viewport.setAttribute(Qt.WidgetAttribute.WA_UnderMouse)
+        with patch.object(conditions_sidebar_module, "exec_transient_menu", execute):
+            QTest.mousePress(viewport, Qt.MouseButton.RightButton, pos=place)
+            QTest.mouseRelease(viewport, Qt.MouseButton.RightButton, pos=place)
+            self.app.sendEvent(
+                viewport,
+                QtGui.QContextMenuEvent(
+                    QtGui.QContextMenuEvent.Reason.Mouse,
+                    place,
+                    viewport.mapToGlobal(place),
+                ),
+            )
+            self.app.processEvents()
+        return len(menus)
+
+    def rows(self, sidebar):
+        return {
+            "project": sidebar.tree.topLevelItem(0),
+            "type": sidebar._condition_items["c2"].parent(),
+            "c1": sidebar._condition_items["c1"],
+            "c2": sidebar._condition_items["c2"],
+            "f1": sidebar._folder_items["f1"],
+            "f2": sidebar._folder_items["f2"],
+        }
+
+    def place(self, sidebar, row):
+        rect = sidebar.tree.visualItemRect(self.rows(sidebar)[row])
+        return QtCore.QPoint(sidebar.tree.columnWidth(0) - 10, rect.center().y())
+
+    def test_grouping_by_type_keeps_the_field_and_the_typed_text(self):
+        for uid in ("c1", "f1"):
+            with self.subTest(uid):
+                sidebar, told = self.typing(uid, "Half typed")
+                self.editor(sidebar).setSelection(2, 3)
+                for enabled in (False, True):
+                    sidebar.set_group_by_type(enabled)
+                    self.app.processEvents()
+                    self.assertEqual(told, [])
+                    self.assertEqual(self.editor(sidebar).text(), "Half typed")
+                    self.assertEqual(self.editor(sidebar).selectedText(), "lf ")
+                QTest.keyClick(self.editor(sidebar), Qt.Key.Key_Return)
+                self.app.processEvents()
+                self.assertEqual(told, [(uid, "Half typed")])
+
+    def test_grouping_by_type_tells_once_that_a_name_without_the_right_is_lost(self):
+        for uid in ("c1", "f1"):
+            with self.subTest(uid):
+                sidebar, told = self.typing(uid, "Half typed")
+                sidebar.set_edit_enabled(False)
+                sidebar.set_create_folder_enabled(False)
+                sidebar.set_group_by_type(False)
+                sidebar.set_group_by_type(True)
+                self.app.processEvents()
+                self.assertEqual(told, ["lost"])
+                self.assertIsNone(self.editor(sidebar))
+
+    def test_grouping_by_type_from_the_row_menu_keeps_the_typed_name(self):
+        for uid in ("c1", "f1"):
+            for row in ("project", "type", "c1", "c2", "f1", "f2"):
+                with self.subTest(uid, row=row):
+                    sidebar, told = self.typing(uid, "Half typed")
+                    self.editor(sidebar).setCursorPosition(4)
+                    self.assertEqual(
+                        self.right_click(
+                            sidebar,
+                            self.place(sidebar, row),
+                            CONDITIONS_SIDEBAR_LABEL_GROUP_BY_TYPE,
+                        ),
+                        1,
+                    )
+                    self.assertFalse(sidebar.is_group_by_type_enabled())
+                    editor = self.editor(sidebar)
+                    self.assertEqual((told, editor.text()), ([], "Half typed"))
+                    self.assertIs(self.app.focusWidget(), editor)
+                    QTest.keyClicks(editor, "-")
+                    QTest.keyClick(editor, Qt.Key.Key_Return)
+                    self.app.processEvents()
+                    self.assertEqual(told, [(uid, "Half- typed")])
+
+    def test_a_row_menu_that_is_left_or_not_offered_keeps_the_typed_name(self):
+        for uid in ("c1", "f1"):
+            for row, menus in (("c2", 1), (None, 0)):
+                with self.subTest(uid, row=row):
+                    sidebar, told = self.typing(uid, "Half typed")
+                    place = (
+                        self.place(sidebar, row)
+                        if row
+                        else sidebar.tree.viewport().rect().bottomLeft()
+                        + QtCore.QPoint(5, -5)
+                    )
+                    self.assertEqual(self.right_click(sidebar, place), menus)
+                    self.assertEqual(told, [])
+                    self.assertIs(self.app.focusWidget(), self.editor(sidebar))
+                    QTest.mouseClick(
+                        sidebar.tree.viewport(),
+                        Qt.MouseButton.LeftButton,
+                        pos=self.place(sidebar, "c2"),
+                    )
+                    self.app.processEvents()
+                    self.assertEqual(told, [(uid, "Half typed")])
+                    self.assertIsNone(self.editor(sidebar))
+
+    def test_a_right_press_released_outside_the_list_goes_on_with_the_typed_name(self):
+        for uid in ("c1", "f1"):
+            with self.subTest(uid):
+                sidebar, told = self.typing(uid, "Half typed")
+                viewport = sidebar.tree.viewport()
+                viewport.setAttribute(Qt.WidgetAttribute.WA_UnderMouse)
+                place = self.place(sidebar, "c2")
+                QTest.mousePress(viewport, Qt.MouseButton.RightButton, pos=place)
+                self.assertIsNot(self.app.focusWidget(), self.editor(sidebar))
+                QTest.mouseRelease(
+                    viewport, Qt.MouseButton.RightButton, pos=QtCore.QPoint(-50, 5)
+                )
+                self.assertEqual(told, [])
+                self.assertIs(self.app.focusWidget(), self.editor(sidebar))
+                QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=place)
+                self.app.processEvents()
+                self.assertEqual(told, [(uid, "Half typed")])
+                self.assertIsNone(self.editor(sidebar))
+
+    def test_a_right_press_selects_its_row_when_no_name_is_typed(self):
+        sidebar, _told = self.typing("c1")
+        QTest.keyClick(self.editor(sidebar), Qt.Key.Key_Escape)
+        self.app.processEvents()
+        viewport = sidebar.tree.viewport()
+        place = self.place(sidebar, "c2")
+        QTest.mousePress(viewport, Qt.MouseButton.RightButton, pos=place)
+        self.assertEqual(sidebar.get_selected_condition_uids(), ["c2"])
+        QTest.mouseRelease(viewport, Qt.MouseButton.RightButton, pos=place)
+
+    def test_a_panel_deleted_under_its_row_menu_is_left_alone(self):
+        sidebar = ConditionsSidebar(None)
+        self.load(sidebar)
+        place = sidebar.tree.visualItemRect(sidebar.tree.topLevelItem(0)).center()
+        with patch.object(
+            conditions_sidebar_module,
+            "exec_transient_menu",
+            side_effect=lambda *_args: delete(sidebar),
+        ) as menu:
+            sidebar._on_context_menu(place)
+        menu.assert_called_once()
+
+    def test_a_right_click_outside_the_rows_saves_the_typed_name(self):
+        for uid in ("c1", "f1"):
+            with self.subTest(uid):
+                sidebar, told = self.typing(uid, "Half typed")
+                QTest.mouseClick(
+                    sidebar.tree.header().viewport(), Qt.MouseButton.RightButton
+                )
+                self.app.processEvents()
+                self.assertEqual(told, [(uid, "Half typed")])
+                self.assertIsNone(self.editor(sidebar))
+
+    def test_renaming_another_row_from_the_menu_saves_the_typed_name_first(self):
+        for uid, other in (("c1", "c2"), ("c1", "f2"), ("f1", "c2"), ("f1", "f2")):
+            with self.subTest(uid, other=other):
+                sidebar, told = self.typing(uid, "Typed")
+                for signal in (sidebar.condition_renamed, sidebar.folder_renamed):
+                    signal.connect(
+                        lambda renamed, name, panel=sidebar: (
+                            self.load(panel, {renamed: name}),
+                            panel.highlight_conditions({"c1"}),
+                        )
+                    )
+                self.right_click(
+                    sidebar,
+                    self.place(sidebar, other),
+                    CONDITIONS_SIDEBAR_LABEL_RENAME,
+                )
+                self.assertEqual(told, [(uid, "Typed")])
+                editor = self.editor(sidebar)
+                self.assertEqual(editor.text(), {"c2": "Door", "f2": "Other"}[other])
+                self.assertIs(self.app.focusWidget(), editor)
+                editor.setText("Second")
+                QTest.keyClick(editor, Qt.Key.Key_Return)
+                self.app.processEvents()
+                self.assertEqual(told, [(uid, "Typed"), (other, "Second")])
+
+    def test_renaming_the_typed_row_from_its_menu_goes_on_with_the_typed_name(self):
+        for uid in ("c1", "f1"):
+            with self.subTest(uid):
+                sidebar, told = self.typing(uid, "Half typed")
+                self.right_click(
+                    sidebar, self.place(sidebar, uid), CONDITIONS_SIDEBAR_LABEL_RENAME
+                )
+                self.assertEqual(told, [])
+                self.assertEqual(self.editor(sidebar).text(), "Half typed")
+
+    def test_the_row_menu_works_on_its_row_while_another_name_is_typed(self):
+        sidebar, told = self.typing("c1", "Half typed")
+        sidebar.set_delete_enabled(True)
+        sidebar.set_duplicate_enabled(True)
+        sidebar.set_copy_enabled(True)
+        deleted, pasted = [], []
+        sidebar.delete_requested.connect(deleted.append)
+        sidebar.paste_requested.connect(lambda uids, _target: pasted.append(uids))
+        for label in (
+            CONDITIONS_SIDEBAR_LABEL_COPY,
+            CONDITIONS_SIDEBAR_LABEL_PASTE,
+            CONDITIONS_SIDEBAR_LABEL_DELETE,
+        ):
+            self.right_click(sidebar, self.place(sidebar, "c2"), label)
+        self.assertEqual((deleted, pasted), ([["c2"]], [["c2"]]))
+        self.assertEqual(sidebar.get_selected_condition_uids(), ["c2"])
+        self.assertEqual((told, self.editor(sidebar).text()), ([], "Half typed"))
+
+    def test_a_field_lives_until_its_taken_name_is_told_and_is_deleted_then(self):
+        for end in (
+            self.load,
+            ConditionsSidebar.clear,
+            ConditionsSidebar.close,
+        ):
+            with self.subTest(end=end.__name__):
+                sidebar, told = self.typing("c1", "Door")
+                editor = self.editor(sidebar)
+                watch = DeletionWatch(editor)
+
+                def meanwhile(*_args, panel=sidebar, end=end, watch=watch, **_kw):
+                    end(panel)
+                    watch.run_events_as_an_open_message()
+
+                with patch.object(
+                    conditions_sidebar_module, "show_warning", side_effect=meanwhile
+                ) as warning:
+                    QTest.keyClick(editor, Qt.Key.Key_Return)
+                    self.app.processEvents()
+                warning.assert_called_once()
+                self.assertFalse(watch.deleted)
+                self.assertIsNone(self.editor(sidebar))
+                self.assertFalse(isValid(editor))
+                self.assertEqual(told, [])
+
+    def test_a_name_typed_after_a_refresh_under_the_message_of_a_taken_name_is_saved(
+        self,
+    ):
+        for uid, taken in (("c1", "Door"), ("f1", "Other")):
+            for refreshes in (0, 1, 2):
+                with self.subTest(uid, refreshes=refreshes):
+                    sidebar, told = self.typing(uid, taken)
+                    stored = self.row_name(sidebar, uid)
+
+                    def refresh(*_args, panel=sidebar, count=refreshes, **_kwargs):
+                        for _refresh in range(count):
+                            self.load(panel)
+
+                    with (
+                        patch.object(
+                            conditions_sidebar_module,
+                            "show_warning",
+                            side_effect=refresh,
+                        ) as warning,
+                        patch("sys.excepthook") as unhandled,
+                    ):
+                        QTest.keyClick(self.editor(sidebar), Qt.Key.Key_Return)
+                        self.app.processEvents()
+                    warning.assert_called_once()
+                    unhandled.assert_not_called()
+                    self.assertIsNone(self.editor(sidebar))
+                    self.assertEqual(self.row_name(sidebar, uid), stored)
+                    if uid == "f1":
+                        sidebar.start_folder_edit(uid)
+                    else:
+                        item = sidebar._condition_items[uid]
+                        sidebar.tree.setCurrentItem(item, 1)
+                        sidebar._on_item_double_clicked(item, 1)
+                    self.editor(sidebar).setText("Walls 2")
+                    QTest.keyClick(self.editor(sidebar), Qt.Key.Key_Return)
+                    self.app.processEvents()
+                    self.assertEqual(told, [(uid, "Walls 2")])
+
+    def test_a_new_folder_shown_under_the_message_of_a_taken_name_can_be_named(self):
+        for uid, taken in (("c1", "Door"), ("f1", "Other")):
+            for awaited in (True, False):
+                with self.subTest(uid, awaited=awaited):
+                    sidebar, told = self.typing(uid, taken)
+
+                    def folder_saved(*_args, panel=sidebar, awaited=awaited, **_kwargs):
+                        if awaited:
+                            panel.set_pending_folder_edit("new")
+                        panel.load_conditions(
+                            dict(panel._conditions),
+                            {
+                                **panel._folders,
+                                "new": BidConditionFolder(uid="new", name="New"),
+                            },
+                            "Project",
+                        )
+                        if not awaited:
+                            panel.set_pending_folder_edit("new")
+
+                    with patch.object(
+                        conditions_sidebar_module,
+                        "show_warning",
+                        side_effect=folder_saved,
+                    ) as warning:
+                        QTest.keyClick(self.editor(sidebar), Qt.Key.Key_Return)
+                        self.app.processEvents()
+                    warning.assert_called_once()
+                    self.assertEqual(self.editor(sidebar).text(), "New")
+                    self.editor(sidebar).setText("Walls 2")
+                    QTest.keyClick(self.editor(sidebar), Qt.Key.Key_Return)
+                    self.app.processEvents()
+                    self.assertEqual(told, [("new", "Walls 2")])
+
+    def test_the_tab_key_ends_a_folder_name_like_enter_and_opens_no_other_field(self):
+        warning = self.enterContext(
+            patch.object(conditions_sidebar_module, "show_warning")
+        )
+        for key in (Qt.Key.Key_Return, Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
+            for grouped in (True, False):
+                for name, answer in (
+                    ("Typed", [("f1", "Typed")]),
+                    ("Other", []),
+                    ("", []),
+                    ("Rooms", []),
+                ):
+                    with self.subTest(key=key, grouped=grouped, name=name):
+                        warning.reset_mock()
+                        sidebar, told = self.typing("f1", name)
+                        self.load(sidebar, folder_uid="f2")
+                        sidebar.set_group_by_type(grouped)
+                        sidebar.tree.expandAll()
+                        QTest.keyClick(self.editor(sidebar), key)
+                        self.app.processEvents()
+                        self.assertEqual(told, answer)
+                        self.assertEqual(warning.call_count, int(name == "Other"))
+                        self.assertEqual(self.row_name(sidebar, "f1"), "Rooms")
+                        self.assertIsNone(self.editor(sidebar))
+
+    def test_the_tab_key_saves_a_condition_name_and_opens_the_next_one(self):
+        sidebar, told = self.typing("c1", "Typed")
+        QTest.keyClick(self.editor(sidebar), Qt.Key.Key_Tab)
+        self.app.processEvents()
+        self.assertEqual(told, [("c1", "Typed")])
+        self.assertEqual(self.editor(sidebar).text(), "Door")
+
+    def test_no_number_field_opens_after_a_condition_name_is_left_with_the_tab_key(
+        self,
+    ):
+        for name, answer in (("Typed", [("c1", "Typed")]), ("Door", [])):
+            for key in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
+                for grouped in (True, False):
+                    with self.subTest(name=name, key=key, grouped=grouped):
+                        sidebar, told = self.typing("c1", name)
+                        sidebar.set_group_by_type(grouped)
+                        sidebar.tree.expandAll()
+
+                        def refresh(*_args, panel=sidebar, **_kwargs):
+                            self.load(panel)
+
+                        sidebar.condition_renamed.connect(refresh)
+                        with patch.object(
+                            conditions_sidebar_module,
+                            "show_warning",
+                            side_effect=refresh,
+                        ):
+                            QTest.keyClick(self.editor(sidebar), key)
+                            self.app.processEvents()
+                        self.assertEqual(told, answer)
+                        self.assertIsNone(self.editor(sidebar))
 
     def test_an_awaited_new_folder_or_condition_does_not_end_the_typing(self):
         for uid in ("c1", "f1"):

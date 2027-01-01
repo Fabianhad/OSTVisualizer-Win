@@ -3,7 +3,7 @@ import math
 import threading
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from functools import partial
@@ -35,6 +35,7 @@ from ...shared.texts import (
     PROJECT_WRITE_SERVICE_LOG_COULD_NOT_READ_THE_STORED_CONDITION,
     PROJECT_WRITE_SERVICE_LOG_LAYERS_WERE_LEFT_OUT_OF_A_VISIBILITY_CHANGE,
     PROJECT_WRITE_SERVICE_LOG_PAGE_WAS_RENAMED_IN_BUT_THE,
+    PROJECT_WRITE_SERVICE_LOG_PAGES_WERE_LEFT_OUT_OF_A_PAGE_CHANGE,
     PROJECT_WRITE_SERVICE_MESSAGE_A_CONDITION_TYPE_IS_STILL_REFERENCED,
     PROJECT_WRITE_SERVICE_MESSAGE_A_PROPERTY_MUTATION_TAKEOFF_IS_NO,
     PROJECT_WRITE_SERVICE_MESSAGE_AN_AI_CONDITION_COULD_NOT_BE,
@@ -43,6 +44,7 @@ from ...shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_RELOAD_THE_BID_BEFORE_DUPLICATING_AND_REASSIGNING,
     PROJECT_WRITE_SERVICE_MESSAGE_RELOAD_THE_BID_BEFORE_EDITING_TAKEOFF,
     PROJECT_WRITE_SERVICE_MESSAGE_SOME_LAYERS_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER,
+    PROJECT_WRITE_SERVICE_MESSAGE_SOME_PAGES_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITION_FOLDER_COULD_NOT_BE_CREATED,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITION_FOLDER_COULD_NOT_BE_REMOVED,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_CONDITIONS_COULD_NOT_BE,
@@ -95,6 +97,7 @@ from ...shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_MASTER_DATA_UPDATE_WAS_INCOMPLETE,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PAGE_DELETION_WAS_INCOMPLETE,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PAGE_SETTING_UPDATE_WAS_INCOMPLETE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PAGE_WAS_NOT_CHANGED_BECAUSE_ANOTHER_USER,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_COMMITTED_BUT_THE_LOCAL,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_CONTAINS_A_TAKEOFF_PARENT,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PASTE_DID_NOT_CREATE_EVERY,
@@ -117,6 +120,7 @@ from ...shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_POSITION_UPDATE_WAS_INCOMPLETE,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_TAKEOFF_ROTATION_UPDATE_WAS_INCOMPLETE,
     PROJECT_WRITE_SERVICE_MESSAGE_THESE_LAYERS_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER,
+    PROJECT_WRITE_SERVICE_MESSAGE_THESE_PAGES_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_NOT_SENT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED,
     WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
@@ -138,6 +142,7 @@ from ..dtos.collaboration_dtos import (
     ChangeOperation,
     CollaborationMutationType,
     ConcurrencyToken,
+    DatabaseMutationRequest,
     DatabaseMutationResult,
     EditLeaseHandle,
     EditLeaseResult,
@@ -159,6 +164,7 @@ from ..dtos.collaboration_dtos import (
     ResourceRef,
     SynchronizationConflict,
     SynchronizationConflictKind,
+    canonical_mutation_request_hash,
 )
 from ..dtos.collaboration_resource_catalog import (
     CollaborationResourceType,
@@ -176,6 +182,7 @@ from ..dtos.create_condition_spec_dto import (
 )
 from ..dtos.insert_annotation_spec_dto import InsertAnnotationSpec
 from ..dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
+from ..dtos.left_out_notes_dto import LeftOutNotes
 from ..dtos.page_write_errors import PAGE_DELETE_WOULD_LEAVE_NO_PAGE
 from ..dtos.paste_ref_remap_dto import PasteRefRemap
 from ..dtos.plan_items_paste import prepare_plan_items_paste_payload
@@ -230,11 +237,14 @@ from ..errors import (
 )
 from ..events.app_events import AppEvents
 from ..interfaces.i_database_mutation_executor import (
-    DatabaseCommitError,
     DatabaseWriteError,
     IMutationRecorder,
+    SaveNeedsReloadError,
 )
-from ..interfaces.i_mdb_connection_manager import IMdbConnectionManager
+from ..interfaces.i_mdb_connection_manager import (
+    DatabaseConnectionUnavailableError,
+    IMdbConnectionManager,
+)
 from ..layer_change_impact import layer_rename_preserves_rendering
 from ..use_cases.project.create_bid_use_case import CreateBidUseCase
 from ..use_cases.project.create_project_use_case import CreateProjectUseCase
@@ -372,6 +382,16 @@ class _QueuedWriteOptions:
 
 
 _DEFAULT_QUEUED_WRITE_OPTIONS = _QueuedWriteOptions()
+_LOCKED_LAYERS_MESSAGES = (
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_WAS_NOT_CHANGED_BECAUSE_ANOTHER_USER,
+    PROJECT_WRITE_SERVICE_MESSAGE_THESE_LAYERS_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER,
+    PROJECT_WRITE_SERVICE_MESSAGE_SOME_LAYERS_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER,
+)
+_LOCKED_PAGES_MESSAGES = (
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_PAGE_WAS_NOT_CHANGED_BECAUSE_ANOTHER_USER,
+    PROJECT_WRITE_SERVICE_MESSAGE_THESE_PAGES_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER,
+    PROJECT_WRITE_SERVICE_MESSAGE_SOME_PAGES_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER,
+)
 _UNKNOWN_PAGE_SCALE = (-1.0, -1.0)
 _PLACEMENT_VALUE_DEPENDENCIES = frozenset({"condition", "takeoff"})
 _PLAN_ITEM_VALUE_DEPENDENCIES = frozenset({"takeoff"})
@@ -605,6 +625,7 @@ class _SettingWrite:
     rejected_message: str
     leaves_out_changed: bool = False
     locked: dict[ResourceRef, SynchronizationConflict] = field(default_factory=dict)
+    left_out: set[ResourceRef] = field(default_factory=set)
 
 
 @dataclass
@@ -851,11 +872,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
             session_registry=dependencies.session_registry,
             concurrency_tokens=dependencies.concurrency_tokens,
             database_capability_service=dependencies.database_capability_service,
+            project_data=dependencies.project_data_service,
             logger=dependencies.logger,
         )
         self._bid_write_guard = dependencies.bid_write_guard
         self._connection_manager = connection_manager
-        self._project_data = dependencies.project_data_service
         self._condition_family_reader = condition_family_reader
         self._condition_type_uids_in_use_provider = condition_type_uids_in_use_provider
         self._stored_setting_readers = stored_setting_readers or {}
@@ -1075,6 +1096,13 @@ class ProjectWriteService(DatabaseMutationWriteService):
         return tuple(scales.on_page(page_uid, overlay_rect))
 
     def _execute_boolean_resource_mutation(
+        self, db_path: str, resources: tuple[ResourceRef, ...], *change, **guards
+    ) -> bool:
+        return self._execute_resource_mutation(
+            db_path, resources, *change, **guards
+        ).write_success
+
+    def _execute_resource_mutation(
         self,
         db_path: str,
         resources: tuple[ResourceRef, ...],
@@ -1084,9 +1112,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
         *,
         block_bid_child_locks: bool = False,
         block_bid_active_editors: bool = False,
-    ) -> bool:
+    ) -> WriteReloadResult:
         if not resources:
-            return False
+            return WriteReloadResult()
 
         def execute(recorder):
             success = bool(operation())
@@ -1108,8 +1136,12 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 block_bid_active_editors=block_bid_active_editors,
             ),
         )
-        return bool(
-            result.outcome_status == MutationOutcomeStatus.COMMITTED and result.value
+        return WriteReloadResult(
+            write_success=bool(
+                result.outcome_status == MutationOutcomeStatus.COMMITTED
+                and result.value
+            ),
+            failure_reason=result.failure_reason,
         )
 
     def _execute_boolean_edit(
@@ -1169,6 +1201,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         success: bool,
         publish_database_refreshed_after_write: bool = True,
         value: object = None,
+        failure_reason: str | None = None,
     ) -> WriteReloadResult:
         try:
             reload_success = self._reload_after_success(
@@ -1178,7 +1211,10 @@ class ProjectWriteService(DatabaseMutationWriteService):
             self.logger.exception("Failed to refresh %s after a saved change", db_path)
             reload_success = False
         return WriteReloadResult(
-            value, write_success=success, reload_success=reload_success
+            value,
+            write_success=success,
+            reload_success=reload_success,
+            failure_reason=failure_reason,
         )
 
     def delete_bids(
@@ -1245,7 +1281,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     block_bid_active_editors=True,
                 ),
             )
-        except DatabaseCommitError:
+        except SaveNeedsReloadError:
             raise
         except Exception as exc:
             self.logger.exception(
@@ -1286,7 +1322,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
         try:
             mutation = self._execute_database_mutation(db_path, (collection,), create)
-        except DatabaseCommitError:
+        except SaveNeedsReloadError:
             raise
         except Exception as exc:
             self.logger.exception("Failed to create a project in %s", db_path)
@@ -1302,21 +1338,23 @@ class ProjectWriteService(DatabaseMutationWriteService):
         self, db_path: str, project_uid: str, new_name: str
     ) -> WriteReloadResult:
         try:
-            success = self._execute_boolean_resource_mutation(
+            write = self._execute_resource_mutation(
                 db_path,
                 (ResourceRef("project", project_uid),),
                 ChangeOperation.UPDATE,
                 lambda: self._rename_project.execute(db_path, project_uid, new_name),
                 ("name",),
             )
-        except DatabaseCommitError:
+        except SaveNeedsReloadError:
             raise
         except Exception as exc:
             self.logger.exception(
                 "Failed to rename project %s in %s", project_uid, db_path
             )
             return WriteReloadResult(failure_reason=str(exc))
-        return self._reloaded_result(db_path, success)
+        return self._reloaded_result(
+            db_path, write.write_success, failure_reason=write.failure_reason
+        )
 
     def move_bids(
         self,
@@ -1368,16 +1406,19 @@ class ProjectWriteService(DatabaseMutationWriteService):
             return True
 
         try:
-            success = self._execute_boolean_resource_mutation(
+            write = self._execute_resource_mutation(
                 db_path, resources, ChangeOperation.MOVE, move, ("project_uid",)
             )
-        except DatabaseCommitError:
+        except SaveNeedsReloadError:
             raise
         except Exception as exc:
             self.logger.exception("Failed to move bids %s in %s", bid_uids, db_path)
             return WriteReloadResult(failure_reason=str(exc))
         return self._reloaded_result(
-            db_path, success, publish_database_refreshed_after_write
+            db_path,
+            write.write_success,
+            publish_database_refreshed_after_write,
+            failure_reason=write.failure_reason,
         )
 
     def duplicate_bid(
@@ -1387,12 +1428,21 @@ class ProjectWriteService(DatabaseMutationWriteService):
         return str(result.value) if result.success and result.value else None
 
     def duplicate_bid_result(
-        self, db_path: str, bid_uid: str, reload: bool = True
+        self,
+        db_path: str,
+        bid_uid: str,
+        reload: bool = True,
+        *,
+        next_project_uid: str | None = None,
     ) -> WriteReloadResult:
-        source = ResourceRef("bid", bid_uid, int(bid_uid))
+        """Copy a bid; next_project_uid names the project a paste moves the copy to."""
+        resources = (ResourceRef("bid", bid_uid, int(bid_uid)),)
+        if next_project_uid is not None:
+            resources += (ResourceRef("project_bids", next_project_uid),)
+        left_out_notes = LeftOutNotes()
 
         def duplicate(recorder):
-            new_uid = self._duplicate_bid.execute(db_path, bid_uid)
+            new_uid = self._duplicate_bid.execute(db_path, bid_uid, left_out_notes)
             if new_uid is not None:
                 recorder.record(
                     ResourceRef("bid", str(new_uid)),
@@ -1402,7 +1452,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
         mutation = self._execute_database_mutation(
             db_path,
-            (source,),
+            resources,
             duplicate,
             guards=MutationGuards(block_bid_child_locks=True),
         )
@@ -1417,6 +1467,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             new_uid,
             write_success=True,
             reload_success=reload_success,
+            notes_left_out=left_out_notes.count,
         )
 
     def create_bid(
@@ -1452,7 +1503,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
         try:
             mutation = self._execute_database_mutation(db_path, (collection,), create)
-        except DatabaseCommitError:
+        except SaveNeedsReloadError:
             raise
         except Exception as exc:
             self.logger.exception("Failed to create a bid in %s", db_path)
@@ -1489,7 +1540,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
         try:
             mutation = self._execute_database_mutation(db_path, (collection,), delete)
-        except DatabaseCommitError:
+        except SaveNeedsReloadError:
             raise
         except Exception as exc:
             self.logger.exception(
@@ -1650,11 +1701,15 @@ class ProjectWriteService(DatabaseMutationWriteService):
             return WriteReloadResult(False, write_success=False, reload_success=False)
         bid_uid = int(bid_ref.bid_uid)
         resource = ResourceRef("condition_folder", folder_uid, bid_uid)
+        failure_reason = None
 
         def rename(recorder):
+            nonlocal failure_reason
             success = self._rename_condition_folder.execute(db_path, folder_uid, name)
             if success:
                 recorder.record(resource, ChangeOperation.UPDATE)
+            else:
+                failure_reason = "condition_folder_missing"
             return success
 
         mutation = self._execute_edit_mutation(db_path, (resource,), rename)
@@ -1663,7 +1718,12 @@ class ProjectWriteService(DatabaseMutationWriteService):
             and mutation.value
         )
         if not success:
-            return WriteReloadResult(False, write_success=False, reload_success=False)
+            return WriteReloadResult(
+                False,
+                write_success=False,
+                reload_success=False,
+                failure_reason=failure_reason,
+            )
         return WriteReloadResult(
             True,
             write_success=True,
@@ -1853,7 +1913,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             )
         except ConditionNumberOverflowError as exc:
             return WriteReloadResult([], failure_reason=str(exc), user_message=str(exc))
-        except DatabaseCommitError:
+        except SaveNeedsReloadError:
             raise
         except Exception as exc:
             return WriteReloadResult([], failure_reason=str(exc))
@@ -4158,7 +4218,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
     def _insert_pasted_takeoff_hierarchy(
         self, database_id, payload, takeoff_specs
-    ) -> dict[str, str]:
+    ) -> tuple[dict[str, str], int]:
         source_uids = payload.takeoff_source_uids
         if len(source_uids) != len(takeoff_specs) or len(set(source_uids)) != len(
             source_uids
@@ -4212,15 +4272,31 @@ class ProjectWriteService(DatabaseMutationWriteService):
             takeoff_map.update(
                 (source_uids[i], str(uid)) for i, uid in zip(batch, uids, strict=False)
             )
-        if payload.removed_takeoff_rows:
-            self._insert_takeoffs.restore_removed_rows(
-                database_id,
-                payload.destination_bid_uid,
-                payload.removed_takeoff_rows,
-                takeoff_map,
-                dict(payload.moved_takeoff_uids),
+        if not payload.removed_takeoff_rows:
+            return takeoff_map, 0
+        return takeoff_map, self._insert_takeoffs.restore_removed_rows(
+            database_id,
+            payload.destination_bid_uid,
+            payload.removed_takeoff_rows,
+            takeoff_map,
+            dict(payload.moved_takeoff_uids),
+        )
+
+    def _annotations_on_existing_layers(
+        self, database_id, payload, specs
+    ) -> tuple[Sequence[InsertAnnotationSpec], dict[str, str]]:
+        if not any(spec.is_restored and spec.layer_uid for spec in specs):
+            return specs, {}
+        placed = self._insert_annotations.with_existing_layers(
+            database_id, payload.destination_bid_uid, specs
+        )
+        return placed, {
+            source_uid: spec.layer_uid
+            for source_uid, stored, spec in zip(
+                payload.annotation_source_uids, specs, placed, strict=True
             )
-        return takeoff_map
+            if spec.layer_uid != stored.layer_uid
+        }
 
     def queue_plan_items_paste(
         self,
@@ -4296,7 +4372,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             *(
                 ResourceRef("layer", str(spec.layer_uid), bid_value)
                 for spec in payload.annotation_specs
-                if spec.layer_uid
+                if spec.layer_uid and not spec.is_restored
             ),
             *self._plan_paste_named_view_dependencies(payload, bid_value),
         }
@@ -4348,10 +4424,15 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     )
                     for spec in pasted.takeoff_specs
                 )
-                takeoff_map = self._insert_pasted_takeoff_hierarchy(
+                takeoff_map, percents_left_out = self._insert_pasted_takeoff_hierarchy(
                     database_id, payload, takeoff_specs
                 )
                 annotation_map = {}
+                annotation_specs, annotation_layers = (
+                    self._annotations_on_existing_layers(
+                        database_id, payload, pasted.annotation_specs
+                    )
+                )
                 if payload.annotation_specs:
                     ref_remap = PasteRefRemap(
                         takeoff_uids={**dict(payload.moved_takeoff_uids), **takeoff_map}
@@ -4370,7 +4451,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                         self._insert_annotations.execute(
                             database_id,
                             payload.destination_bid_uid,
-                            [pasted.annotation_specs[index] for index in named_indexes],
+                            [annotation_specs[index] for index in named_indexes],
                             ref_remap,
                         )
                         if named_indexes
@@ -4390,7 +4471,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                         self._insert_annotations.execute(
                             database_id,
                             payload.destination_bid_uid,
-                            [pasted.annotation_specs[index] for index in other_indexes],
+                            [annotation_specs[index] for index in other_indexes],
                             ref_remap,
                         )
                         if other_indexes
@@ -4441,6 +4522,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     "takeoff_uids": takeoff_map,
                     "annotation_uids": annotation_map,
                     "condition_uids": condition_map,
+                    "percents_left_out": percents_left_out,
+                    "annotation_layers": annotation_layers,
                 }
 
             checked_resources, existing = _dependency_checks(
@@ -4489,6 +4572,10 @@ class ProjectWriteService(DatabaseMutationWriteService):
                         affected_page_uids=page_uids,
                         affected_condition_uids=tuple(condition_map.values()),
                         affected_families=families,
+                        percents_left_out=value.get("percents_left_out", 0),
+                        replaced_annotation_layers=tuple(
+                            sorted(value.get("annotation_layers", {}).items())
+                        ),
                     )
                     if mutation.outcome_status == MutationOutcomeStatus.COMMITTED
                     else None
@@ -4592,7 +4679,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             *(
                 ResourceRef("layer", str(spec.layer_uid), bid_value)
                 for spec in payload.annotation_specs
-                if spec.layer_uid
+                if spec.layer_uid and not spec.is_restored
             ),
             *self._plan_paste_named_view_dependencies(payload, bid_value),
         }
@@ -4631,10 +4718,13 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 )
                 for spec in pasted.takeoff_specs
             )
-            takeoff_map = self._insert_pasted_takeoff_hierarchy(
+            takeoff_map, percents_left_out = self._insert_pasted_takeoff_hierarchy(
                 database_id, payload, takeoff_specs
             )
             annotation_map = {}
+            annotation_specs, annotation_layers = self._annotations_on_existing_layers(
+                database_id, payload, pasted.annotation_specs
+            )
             if payload.annotation_specs:
                 ref_remap = PasteRefRemap(
                     takeoff_uids={**dict(payload.moved_takeoff_uids), **takeoff_map}
@@ -4653,7 +4743,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     self._insert_annotations.execute(
                         database_id,
                         payload.destination_bid_uid,
-                        [pasted.annotation_specs[index] for index in named_indexes],
+                        [annotation_specs[index] for index in named_indexes],
                         ref_remap,
                     )
                     if named_indexes
@@ -4673,7 +4763,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     self._insert_annotations.execute(
                         database_id,
                         payload.destination_bid_uid,
-                        [pasted.annotation_specs[index] for index in other_indexes],
+                        [annotation_specs[index] for index in other_indexes],
                         ref_remap,
                     )
                     if other_indexes
@@ -4722,6 +4812,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 "takeoff_uids": takeoff_map,
                 "annotation_uids": annotation_map,
                 "condition_uids": condition_map,
+                "percents_left_out": percents_left_out,
+                "annotation_layers": annotation_layers,
             }
 
         try:
@@ -4768,6 +4860,10 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 affected_page_uids=page_uids,
                 affected_condition_uids=tuple(condition_map.values()),
                 affected_families=families,
+                percents_left_out=value.get("percents_left_out", 0),
+                replaced_annotation_layers=tuple(
+                    sorted(value.get("annotation_layers", {}).items())
+                ),
             )
             if mutation.outcome_status == MutationOutcomeStatus.COMMITTED
             else None
@@ -5314,11 +5410,17 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 MutationOutcomeStatus.CONFLICT,
                 MutationOutcomeStatus.CANCELLED_BEFORE_START,
             }:
+                message = SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_NOT_SENT.format(
+                    kinds=waiting_change_kinds((change.mutation_type,))
+                )
+                if (
+                    result.outcome_status
+                    == MutationOutcomeStatus.CANCELLED_BEFORE_START
+                ):
+                    message = f"{message} {result.message}".rstrip()
                 self._event_bus.publish(
                     AppEvents.STATUS_NOTICE,
-                    message=SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_NOT_SENT.format(
-                        kinds=waiting_change_kinds((change.mutation_type,))
-                    ),
+                    message=message,
                     unsaved_change=(
                         result.conflict is None
                         or result.conflict.kind == SynchronizationConflictKind.LEASE
@@ -5395,8 +5497,13 @@ class ProjectWriteService(DatabaseMutationWriteService):
             compares_settings=bool(bases),
         )
 
-        def save(recorder, _resources=()):
-            decoded = payload.decoded_updates()
+        def save(recorder, kept=resources):
+            kept_uids = {resource.resource_id for resource in kept}
+            decoded = [
+                update
+                for update in payload.decoded_updates()
+                if str(update[0]) in kept_uids
+            ]
             if setting_kind == "scale":
                 success = all(
                     self._save_page_scale.execute(
@@ -5538,7 +5645,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 raise RuntimeError(
                     PROJECT_WRITE_SERVICE_MESSAGE_THE_PAGE_SETTING_UPDATE_WAS_INCOMPLETE
                 )
-            for resource in resources:
+            for resource in kept:
                 recorder.record(
                     resource,
                     ChangeOperation.UPDATE,
@@ -5546,13 +5653,19 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 )
             return True
 
-        def authoritative(_left_out=()):
+        def authoritative(left_out=()):
+            left_out_uids = {resource.resource_id for resource in left_out}
             return AuthoritativeMutationResult(
-                updated_resources=resources,
-                affected_page_uids=page_uids,
+                updated_resources=tuple(
+                    resource for resource in resources if resource not in left_out
+                ),
+                affected_page_uids=tuple(
+                    page_uid for page_uid in page_uids if page_uid not in left_out_uids
+                ),
                 affected_families=(
                     "layers" if setting_kind == "layer_show" else "pages",
                 ),
+                left_out_resources=left_out,
             )
 
         if bases:
@@ -5563,6 +5676,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     save,
                     authoritative,
                     PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PAGE_SETTING,
+                    leaves_out_changed=len(bases) > 1,
                 ),
                 callback,
             )
@@ -5687,20 +5801,32 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 self._setting_bases.answered(write.bases, write.request.operation_id)
             only_locked = result.conflict in write.locked.values()
             if only_locked:
-                result = replace(result, message=self._report_locked_layers(write))
-            callback(result)
+                result = replace(result, message=self._report_locked_items(write))
+            not_applied: Iterable[ResourceRef] = ()
             if (
                 result.outcome_status == MutationOutcomeStatus.COMMITTED
                 and result.authoritative_result is not None
             ):
-                for resource in result.authoritative_result.left_out_resources:
-                    if resource in write.locked:
-                        continue
-                    publish_synchronization_conflict(
-                        self._event_bus,
-                        _setting_conflict(result.database_id, resource),
-                        (resource,),
+                if write.left_out:
+                    result = replace(
+                        result,
+                        authoritative_result=replace(
+                            result.authoritative_result,
+                            left_out_resources=tuple(sorted(write.left_out)),
+                        ),
                     )
+                not_applied = result.authoritative_result.left_out_resources
+            elif result.conflict is not None:
+                not_applied = sorted(write.left_out - {result.conflict.resource})
+            callback(result)
+            for resource in not_applied:
+                if resource in write.locked:
+                    continue
+                publish_synchronization_conflict(
+                    self._event_bus,
+                    _setting_conflict(result.database_id, resource),
+                    (resource,),
+                )
             if (
                 write.locked
                 and not only_locked
@@ -5709,7 +5835,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             ):
                 self._event_bus.publish(
                     AppEvents.LOCK_REFUSAL_NOTICE,
-                    message=self._report_locked_layers(write),
+                    message=self._report_locked_items(write),
                     unsaved_change=True,
                 )
 
@@ -5719,12 +5845,18 @@ class ProjectWriteService(DatabaseMutationWriteService):
             answer,
         )
 
-    def _report_locked_layers(self, write: _SettingWrite) -> str:
+    def _report_locked_items(self, write: _SettingWrite) -> str:
         request = write.request
         locked = {resource.resource_id for resource in write.locked}
+        pages = request.mutation_type == CollaborationMutationType.PAGE_SETTINGS
+        listed_uids = ", ".join(sorted(locked))
         self.logger.info(
-            PROJECT_WRITE_SERVICE_LOG_LAYERS_WERE_LEFT_OUT_OF_A_VISIBILITY_CHANGE.format(
-                layer_uids=", ".join(sorted(locked))
+            PROJECT_WRITE_SERVICE_LOG_PAGES_WERE_LEFT_OUT_OF_A_PAGE_CHANGE.format(
+                page_uids=listed_uids
+            )
+            if pages
+            else PROJECT_WRITE_SERVICE_LOG_LAYERS_WERE_LEFT_OUT_OF_A_VISIBILITY_CHANGE.format(
+                layer_uids=listed_uids
             )
         )
         names = []
@@ -5732,19 +5864,22 @@ class ProjectWriteService(DatabaseMutationWriteService):
             request.database_id, str(request.bid_uid)
         ):
             names = [
-                layer.name
-                for layer in self._project_data.get_bid_layer_snapshot()
-                if str(layer.uid) in locked and layer.name
+                item.name
+                for item in (
+                    self._project_data.get_all_pages()
+                    if pages
+                    else self._project_data.get_bid_layer_snapshot()
+                )
+                if str(item.uid) in locked and item.name
             ]
-        if len(names) != len(locked):
-            return PROJECT_WRITE_SERVICE_MESSAGE_SOME_LAYERS_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER
-        if len(names) == 1:
-            return PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_WAS_NOT_CHANGED_BECAUSE_ANOTHER_USER.format(
-                name=names[0]
-            )
-        return PROJECT_WRITE_SERVICE_MESSAGE_THESE_LAYERS_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER.format(
-            names=", ".join(names)
+        one, several, unnamed = (
+            _LOCKED_PAGES_MESSAGES if pages else _LOCKED_LAYERS_MESSAGES
         )
+        if len(names) != len(locked):
+            return unnamed
+        if len(names) == 1:
+            return one.format(name=names[0])
+        return several.format(names=", ".join(names))
 
     def _send_settings(self, write: _SettingWrite) -> MutationExecutionResult:
         database_id = write.request.database_id
@@ -5754,6 +5889,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         left_out: set[ResourceRef] = set()
         refusals: Counter[ResourceRef] = Counter()
         write.locked.clear()
+        write.left_out.clear()
         while True:
             if compared:
                 self._setting_bases.comparing(write)
@@ -5768,15 +5904,18 @@ class ProjectWriteService(DatabaseMutationWriteService):
             if not waiting or (left_out and not write.leaves_out_changed):
                 changed = left_out.difference(write.locked)
                 if changed:
-                    return self._setting_dropped(write, min(changed))
+                    return self._setting_dropped(write, changed)
                 return self._setting_refused(write.locked[min(write.locked)])
             attempt = _SettingAttempt(
                 {base.resource: versions[base.resource] for base in waiting}, compared
             )
             try:
                 mutation = self._execute_setting_attempt(write, waiting, attempt)
-            except _SettingChangedElsewhere as changed:
-                return self._setting_dropped(write, changed.resource)
+            except _SettingChangedElsewhere as elsewhere:
+                changed = {elsewhere.resource}
+                if write.leaves_out_changed:
+                    changed = set(resources).difference(write.locked)
+                return self._setting_dropped(write, changed)
             conflict = mutation.conflict
             if (
                 conflict is not None
@@ -5804,18 +5943,21 @@ class ProjectWriteService(DatabaseMutationWriteService):
             self._setting_bases.written(write, attempt, mutation)
         else:
             write.locked.clear()
-        left_out = set(resources).difference(attempt.written) if attempt.written else ()
+        if mutation.commit_attempted and attempt.written:
+            write.left_out.update(set(resources).difference(attempt.written))
         return self._setting_result(
             mutation,
-            lambda: write.authoritative_result(tuple(sorted(left_out))),
+            lambda: write.authoritative_result(tuple(sorted(write.left_out))),
             write.rejected_message,
         )
 
     def _setting_dropped(
-        self, write: _SettingWrite, resource: ResourceRef
+        self, write: _SettingWrite, changed: set[ResourceRef]
     ) -> MutationExecutionResult:
+        if write.leaves_out_changed:
+            write.left_out.update(changed)
         return self._setting_refused(
-            _setting_conflict(write.request.database_id, resource)
+            _setting_conflict(write.request.database_id, min(changed))
         )
 
     @staticmethod
@@ -5858,9 +6000,10 @@ class ProjectWriteService(DatabaseMutationWriteService):
             attempt.written = kept
             return value
 
+        dropped = {base.resource for base in write.bases}.difference(attempt.versions)
         return self._execute_database_mutation(
             request.database_id,
-            request.resources,
+            tuple(item for item in request.resources if item not in dropped),
             save,
             operation_id=request.operation_id,
             mutation_type=request.mutation_type.value,
@@ -6287,10 +6430,15 @@ class ProjectWriteService(DatabaseMutationWriteService):
             },
         )
 
+        left_out_notes = LeftOutNotes()
+
         def duplicate(recorder):
+            left_out_notes.count = 0
             new_uids = []
             for bid_uid in valid_uids:
-                new_uid = self._duplicate_bid.execute(database_id, bid_uid)
+                new_uid = self._duplicate_bid.execute(
+                    database_id, bid_uid, left_out_notes
+                )
                 if new_uid is None:
                     raise RuntimeError(
                         PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_DUPLICATION_WAS_INCOMPLETE
@@ -6311,7 +6459,10 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     ChangeOperation.CREATE,
                 )
             recorder.record(collection, ChangeOperation.UPDATE)
-            return tuple(new_uids)
+            return {
+                "copied_bid_uids": new_uids,
+                "notes_left_out": left_out_notes.count,
+            }
 
         return self._queue_project_write(
             database_id,
@@ -6320,21 +6471,22 @@ class ProjectWriteService(DatabaseMutationWriteService):
             sources,
             callback,
             duplicate,
-            lambda values: AuthoritativeMutationResult(
-                created_resource_ids=tuple(values),
+            lambda value: AuthoritativeMutationResult(
+                created_resource_ids=tuple(value["copied_bid_uids"]),
                 created_uid_maps=(
                     (
                         "bids",
                         tuple(
                             zip(
                                 valid_uids,
-                                tuple(str(uid) for uid in values),
+                                value["copied_bid_uids"],
                                 strict=False,
                             )
                         ),
                     ),
                 ),
                 affected_families=("hierarchy",),
+                notes_left_out=value["notes_left_out"],
             ),
             options=_QueuedWriteOptions(
                 value_dependency_types=frozenset(),
@@ -8711,7 +8863,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         return bool(self.update_layer_name_result(db_path, layer_uid, name))
 
     def update_layer_name_result(
-        self, db_path: str, layer_uid: str, name: str
+        self, db_path: str, layer_uid: str, name: str, shown_name: str | None = None
     ) -> WriteReloadResult:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path):
             return WriteReloadResult(None, write_success=False, reload_success=False)
@@ -8723,7 +8875,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
             db_path,
             (resource,),
             ChangeOperation.UPDATE,
-            lambda: self._update_layer_name.execute(db_path, layer_uid, name),
+            lambda: self._update_layer_name.execute(
+                db_path, layer_uid, name, shown_name
+            ),
             ("name",),
         )
         if not success:
@@ -8739,7 +8893,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         return WriteReloadResult(None, write_success=True, reload_success=True)
 
     def update_default_layer_name(
-        self, db_path: str, layer_uid: str, name: str
+        self, db_path: str, layer_uid: str, name: str, shown_name: str | None = None
     ) -> bool:
         if self._is_write_blocked():
             return False
@@ -8747,7 +8901,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
             db_path,
             (ResourceRef("default_layers_collection", "database"),),
             ChangeOperation.UPDATE,
-            lambda: self._update_layer_name.execute_default(db_path, layer_uid, name),
+            lambda: self._update_layer_name.execute_default(
+                db_path, layer_uid, name, shown_name
+            ),
             ("name",),
         )
         return self._reload_after_success(db_path, success)
@@ -8788,8 +8944,12 @@ class ProjectWriteService(DatabaseMutationWriteService):
             return False
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path):
             return False
-        return self._save_page_view_state.execute(
-            db_path, page_uid, zoom_fac, current_x, current_y
+        return self._save_view_state_of_bid(
+            db_path,
+            self._project_data.find_owning_bid_uid_for_page(db_path, page_uid),
+            lambda: self._save_page_view_state.execute(
+                db_path, page_uid, zoom_fac, current_x, current_y
+            ),
         )
 
     def save_bid_selected_page(self, db_path: str, bid_uid: str, page_uid: str) -> bool:
@@ -8797,11 +8957,46 @@ class ProjectWriteService(DatabaseMutationWriteService):
             return False
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path, bid_uid):
             return False
-        return self._save_bid_selected_page.execute(db_path, bid_uid, page_uid)
+        return self._save_view_state_of_bid(
+            db_path,
+            bid_uid,
+            lambda: self._save_bid_selected_page.execute(db_path, bid_uid, page_uid),
+        )
+
+    def _save_view_state_of_bid(
+        self, db_path: str, bid_uid: str | None, save: Callable[[], bool]
+    ) -> bool:
+        if not bid_uid:
+            return save()
+        resources = (ResourceRef("bid", str(bid_uid), int(bid_uid)),)
+        request = DatabaseMutationRequest(
+            database_id=db_path,
+            session_id=self._session_registry.get(db_path),
+            operation_id=str(uuid.uuid4()),
+            mutation_type=CollaborationMutationType.PROJECT_WRITE.value,
+            request_hash=canonical_mutation_request_hash({"resources": resources}),
+            resources=resources,
+            known_entries=self._known_entries(db_path, resources),
+            listed_in=self._project_data.find_listed_file(db_path),
+        )
+        try:
+            result = self._mutation_executor.execute(request, lambda _recorder: save())
+        except (
+            DatabaseConnectionUnavailableError,
+            DatabaseWriteError,
+            SaveNeedsReloadError,
+        ) as error:
+            self.logger.warning(
+                "The view of bid %s was not saved: %s", bid_uid, type(error).__name__
+            )
+            return False
+        return result.outcome_status == MutationOutcomeStatus.COMMITTED and bool(
+            result.value
+        )
 
     def save_cover_sheet(self, db_path: str, bid_uid: str, updates: dict) -> bool:
-        success = self._write_cover_sheet(db_path, bid_uid, updates)
-        return self._reload_after_success(db_path, success)
+        write = self._write_cover_sheet(db_path, bid_uid, updates)
+        return self._reload_after_success(db_path, write.write_success)
 
     def save_cover_sheet_result(
         self,
@@ -8811,10 +9006,12 @@ class ProjectWriteService(DatabaseMutationWriteService):
         *,
         opens_locked_bid: bool = False,
     ) -> WriteReloadResult:
-        success = self._write_cover_sheet(
+        write = self._write_cover_sheet(
             db_path, bid_uid, updates, opens_locked_bid=opens_locked_bid
         )
-        return self._reloaded_result(db_path, success)
+        return self._reloaded_result(
+            db_path, write.write_success, failure_reason=write.failure_reason
+        )
 
     def _write_cover_sheet(
         self,
@@ -8823,14 +9020,14 @@ class ProjectWriteService(DatabaseMutationWriteService):
         updates: dict,
         *,
         opens_locked_bid: bool = False,
-    ) -> bool:
+    ) -> WriteReloadResult:
         opens_locked_bid = opens_locked_bid and "job_status_uid" in updates
         if (
             not opens_locked_bid
             and self._bid_write_guard.blocks_active_locked_bid_write(db_path, bid_uid)
         ):
-            return False
-        return self._execute_boolean_resource_mutation(
+            return WriteReloadResult()
+        return self._execute_resource_mutation(
             db_path,
             (ResourceRef("cover_sheet", bid_uid, int(bid_uid)),),
             ChangeOperation.UPDATE,
@@ -8879,15 +9076,15 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def update_bid_job_status(
         self, db_path: str, bid_uid: str, job_status_uid: str | None
     ) -> bool:
-        success = self._write_bid_job_status(db_path, bid_uid, job_status_uid)
-        return self._reload_after_success(db_path, success)
+        write = self._write_bid_job_status(db_path, bid_uid, job_status_uid)
+        return self._reload_after_success(db_path, write.write_success)
 
     def update_bid_job_status_result(
         self, db_path: str, bid_uid: str, job_status_uid: str | None
     ) -> WriteReloadResult:
         try:
             return self.save_bid_job_status_result(db_path, bid_uid, job_status_uid)
-        except DatabaseCommitError:
+        except SaveNeedsReloadError:
             raise
         except Exception as exc:
             self.logger.exception(
@@ -8898,13 +9095,15 @@ class ProjectWriteService(DatabaseMutationWriteService):
     def save_bid_job_status_result(
         self, db_path: str, bid_uid: str, job_status_uid: str | None
     ) -> WriteReloadResult:
-        success = self._write_bid_job_status(db_path, bid_uid, job_status_uid)
-        return self._reloaded_result(db_path, success)
+        write = self._write_bid_job_status(db_path, bid_uid, job_status_uid)
+        return self._reloaded_result(
+            db_path, write.write_success, failure_reason=write.failure_reason
+        )
 
     def _write_bid_job_status(
         self, db_path: str, bid_uid: str, job_status_uid: str | None
-    ) -> bool:
-        return self._execute_boolean_resource_mutation(
+    ) -> WriteReloadResult:
+        return self._execute_resource_mutation(
             db_path,
             (ResourceRef("bid", bid_uid, int(bid_uid)),),
             ChangeOperation.UPDATE,

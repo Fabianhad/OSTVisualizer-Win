@@ -1,3 +1,4 @@
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -6,18 +7,30 @@ from shiboken6 import delete
 
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.cover_sheet import CoverSheetData, JobStatus
-from ost_visualizer.domain.entities.employee import Employee
+from ost_visualizer.domain.entities.employee import Employee, PayClass
 from ost_visualizer.presentation.dialogs.areas_dialog import BidAreasDialog
 from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
     CoverSheetDialog,
     CoverSheetDialogSources,
 )
+from ost_visualizer.presentation.dialogs.employee_detail_dialog import (
+    EmployeeDetailDialog,
+)
 from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
 from ost_visualizer.presentation.dialogs.job_statuses_dialog import JobStatusesDialog
+from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
+    PayrollClassListDialog,
+)
+from ost_visualizer.shared.texts import (
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+)
 from tests.helpers.workspace_state import make_workspace_state_model
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
 )
+
+_DETAIL = "ost_visualizer.presentation.dialogs.employee_detail_dialog"
+_PICKER = "ost_visualizer.presentation.utils.dialog"
 
 
 class NestedParentCompletionTests(unittest.TestCase):
@@ -154,6 +167,81 @@ class NestedParentCompletionTests(unittest.TestCase):
                         finally:
                             parent.reject()
                             delete(parent)
+
+    def test_an_uncertain_entry_is_offered_by_the_cover_sheet_that_stays_open(self):
+        statuses = [JobStatus("1", "Open")]
+        classes = [PayClass("1", "Regular")]
+        employees = [Employee("1", "1", "Ava", "Lee", pay_class_uid="1")]
+
+        def uncertain(rows, kind):
+            def save(changes):
+                rows.extend(kind("2", row["name"]) for row in changes["new"])
+                raise RuntimeError(
+                    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
+                )
+
+            return save
+
+        parent = CoverSheetDialog(
+            _master_data_support_FakeIconProvider(),
+            None,
+            CoverSheetData(
+                *("bid", "1", "Job", "1", "", "", "1", ""),
+                employees=list(employees),
+                job_statuses=list(statuses),
+            ),
+            make_workspace_state_model(),
+            sources=CoverSheetDialogSources(
+                save_job_statuses_fn=uncertain(statuses, JobStatus),
+                save_pay_classes_fn=uncertain(classes, PayClass),
+                reload_employees_fn=lambda: (list(employees), list(classes)),
+                reload_job_statuses_fn=lambda: list(statuses),
+            ),
+        )
+        self.addCleanup(delete, parent)
+        self.addCleanup(parent.reject)
+        parent.show()
+
+        def add(picker):
+            picker._on_new_with_name("Won")
+            picker.show()
+            picker.btn_select.click()
+            self.assertFalse(picker.isVisible())
+            return picker.result()
+
+        chosen = []
+
+        def use_the_class(detail):
+            detail._btn_pay_class_picker.click()
+            detail.combo_pay_class.setEditText("Won")
+            detail.btn_ok.click()
+            chosen.append(detail.get_results()[0].pay_class_uid)
+            return detail.result()
+
+        def change(picker):
+            picker.tree.setCurrentItem(picker.tree.topLevelItem(0))
+            picker.btn_change.click()
+            return picker.result()
+
+        with (
+            patch(f"{_PICKER}.show_warning") as warning,
+            patch(f"{_DETAIL}.show_warning") as unexpected,
+            patch(f"{_DETAIL}.confirm_not_found", return_value=False),
+            patch.object(sys, "excepthook") as raised,
+            patch.object(JobStatusesDialog, "exec", add),
+            patch.object(PayrollClassListDialog, "exec", add),
+            patch.object(EmployeeDetailDialog, "exec", use_the_class),
+            patch.object(EmployeesDialog, "exec", change),
+        ):
+            parent._btn_job_status_picker.click()
+            parent._btn_employees.click()
+        raised.assert_not_called()
+        unexpected.assert_not_called()
+        self.assertEqual(warning.call_count, 2)
+        self.assertTrue(parent.isVisible())
+        self.assertGreater(parent.combo_job_status.findText("Won"), -1)
+        self.assertEqual(chosen, ["2"])
+        self.assertEqual([row.name for row in classes], ["Regular", "Won"])
 
     def test_bid_areas_return_does_not_refresh_closed_cover_sheet(self):
 

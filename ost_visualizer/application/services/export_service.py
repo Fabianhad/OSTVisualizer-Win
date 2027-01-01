@@ -13,6 +13,7 @@ from ...shared.texts import (
     EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
     EXPORT_SERVICE_MESSAGE_THE_SELECTED_EXPORT_FORMAT_IS_NOT_AVAILABLE,
     EXPORT_SERVICE_TITLE_3D_VIEW,
+    PAGE_LABEL_PAGE,
 )
 from ..dtos.export_dialog_dto import ExportDialogDto
 from ..dtos.export_dto import ExportErrorCode, ExportRequestDto, ExportResultDto
@@ -140,6 +141,7 @@ class ExportService:
             ]
             bid = self.project_data.get_current_bid()
             bid_name = bid.name if bid else ""
+            pages_without_drawing: list[str] = []
             title = strategy.prepare_title(bid_name, page_names)
             export_options = strategy.get_export_options(
                 config, self.project_data.get_page_area_selections()
@@ -155,6 +157,7 @@ class ExportService:
                 )
                 export_options.update(
                     {
+                        "on_page_without_drawing": pages_without_drawing.append,
                         "title": title or EXPORT_SERVICE_TITLE_3D_VIEW,
                         "subtitle": _single_line(bid.notes if bid else ""),
                         "layers": layers,
@@ -178,6 +181,9 @@ class ExportService:
                     success=True,
                     page_count=result.page_count,
                     format_name=format_name,
+                    pages_without_drawing=self._names_of_drawn_pages(
+                        pages_without_drawing
+                    ),
                 )
             logger.warning(
                 "%s export strategy returned False for %s",
@@ -206,6 +212,14 @@ class ExportService:
                 error_message=EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
                 error_code=ExportErrorCode.UNEXPECTED,
             )
+
+    def _names_of_drawn_pages(self, page_uids: list[str]) -> tuple[str, ...]:
+        pages = [self.project_data.get_page(page_uid) for page_uid in page_uids]
+        return tuple(
+            page.name or PAGE_LABEL_PAGE.format(uid=page.page_index + 1)
+            for page in pages
+            if page is not None and (page.has_image or page.overlay_image_path)
+        )
 
     def _collect_takeoffs_for_strategy(self, page_uids: list[str], strategy):
         return self.project_data.collect_takeoffs_for_pages(

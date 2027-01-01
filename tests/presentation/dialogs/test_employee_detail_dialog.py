@@ -1,5 +1,7 @@
+import itertools
 import os
 import unittest
+from contextlib import contextmanager
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -19,6 +21,7 @@ from ost_visualizer.presentation.dtos.picker_dialog_result_dto import (
 )
 from ost_visualizer.presentation.texts import (
     COMBO_IDENTITY_MESSAGE_MATCHES_MORE_THAN_ONE_ITEM,
+    EMPLOYEE_DETAIL_DIALOG_MESSAGE_THE_CHOSEN_CLASS_NO_LONGER_EXISTS,
     EMPLOYEE_DETAIL_DIALOG_TITLE_EMPLOYEE_DETAIL,
 )
 from tests.helpers.workspace_state import (
@@ -457,7 +460,7 @@ class EmployeeDetailFieldTests(unittest.TestCase):
                 PayClass(f"pay-{number}", name) for number, name in enumerate(names, 1)
             ],
         )
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(delete, dialog)
         self.addCleanup(dialog.cleanup)
         dialog.show()
         return dialog
@@ -697,6 +700,135 @@ class EmployeeDetailFieldTests(unittest.TestCase):
             self._click(dialog._btn_pay_class_picker)
         self.assertEqual(opened, [(2, 0)])
 
+    @contextmanager
+    def _told_once(self):
+        with patch(f"{_MODULE}.show_warning") as warning:
+            yield
+            QtCore.QCoreApplication.processEvents()
+        self.assertEqual(
+            [shown.args[1:] for shown in warning.call_args_list],
+            [
+                (
+                    EMPLOYEE_DETAIL_DIALOG_TITLE_EMPLOYEE_DETAIL,
+                    EMPLOYEE_DETAIL_DIALOG_MESSAGE_THE_CHOSEN_CLASS_NO_LONGER_EXISTS,
+                )
+            ],
+        )
+
+    def _delete_elsewhere(self, dialog, *left, stored=("1", "2"), employees=False):
+        classes = [PayClass(f"pay-{n}", f"Class {n}") for n in left]
+        if employees:
+            rows = [
+                Employee(
+                    f"emp-{mark}",
+                    pay_class_uid=f"pay-{mark}" if mark in stored else "",
+                    **_values(mark),
+                )
+                for mark in ("1", "2", "3")
+            ]
+            dialog.refresh_employees(rows, classes)
+        else:
+            dialog.refresh_pay_classes(classes)
+
+    def test_a_chosen_pay_class_deleted_elsewhere_goes_back_to_the_previous_one(self):
+        for employees in (False, True):
+            with self.subTest(employees=employees):
+                dialog = self._dialog(names=("Regular", "Night", "Day"))
+                dialog.combo_pay_class.setCurrentIndex(2)
+                with self._told_once():
+                    self._delete_elsewhere(dialog, "1", "2", employees=employees)
+                self.assertEqual(dialog.combo_pay_class.currentText(), "Class 1")
+                self._click(dialog.btn_ok)
+                self.assertEqual(dialog.get_results()[0].pay_class_uid, "pay-1")
+
+    def test_a_stored_pay_class_deleted_elsewhere_leaves_the_field_empty(self):
+        for chosen, employees in itertools.product((0, 2), (False, True)):
+            with self.subTest(chosen=chosen, employees=employees):
+                dialog = self._dialog(names=("Regular", "Night", "Day"))
+                dialog.combo_pay_class.setCurrentIndex(chosen)
+                with self._told_once():
+                    self._delete_elsewhere(
+                        dialog, "2", stored=("2",), employees=employees
+                    )
+                self.assertEqual(dialog.combo_pay_class.currentText(), "")
+                self._click(dialog.btn_ok)
+                self.assertEqual(dialog.get_results()[0].pay_class_uid, "")
+
+    def test_a_pay_class_chosen_before_leaving_the_employee_is_the_previous_one(self):
+        for employees in (False, True):
+            with self.subTest(employees=employees):
+                dialog = self._dialog(names=("Regular", "Night", "Day"))
+                dialog.combo_pay_class.setCurrentIndex(1)
+                self._click(dialog.btn_next)
+                self._click(dialog.btn_previous)
+                dialog.combo_pay_class.setCurrentIndex(2)
+                with self._told_once():
+                    self._delete_elsewhere(dialog, "1", "2", employees=employees)
+                self.assertEqual(dialog.combo_pay_class.currentData(), "pay-2")
+                with self._told_once():
+                    self._delete_elsewhere(dialog, "1", employees=employees)
+                self.assertEqual(dialog.combo_pay_class.currentData(), "pay-1")
+
+    def test_a_new_employee_without_a_stored_pay_class_gets_an_empty_field(self):
+        dialog = self._dialog(3, added=[EmployeeRecord("new_0", is_new=True)])
+        dialog.combo_pay_class.setCurrentIndex(1)
+        for name in ("first_name", "last_name", "employee_no"):
+            getattr(dialog, f"edit_{name}").setText("Typed")
+        self._click(dialog.btn_previous)
+        self._click(dialog.btn_next)
+        with self._told_once():
+            self._delete_elsewhere(dialog, "1", employees=True)
+        self.assertEqual(dialog.combo_pay_class.currentText(), "")
+
+    def test_a_deleted_pay_class_is_not_told_when_none_is_chosen(self):
+        dialog = self._dialog(2)
+        with patch(f"{_MODULE}.show_warning") as warning:
+            self._delete_elsewhere(dialog, "2")
+            QtCore.QCoreApplication.processEvents()
+        warning.assert_not_called()
+
+    def test_an_employee_not_shown_goes_back_to_the_stored_pay_class(self):
+        dialog = self._dialog(names=("Regular", "Night", "Day"))
+        dialog.combo_pay_class.setCurrentIndex(2)
+        self._click(dialog.btn_next)
+        with patch(f"{_MODULE}.show_warning") as warning:
+            self._delete_elsewhere(dialog, "1", "2")
+            QtCore.QCoreApplication.processEvents()
+        warning.assert_not_called()
+        self.assertEqual(
+            [record.pay_class_uid for record in dialog.get_results()],
+            ["pay-1", "pay-2", ""],
+        )
+
+    def test_an_emptied_pay_class_stays_empty_when_another_is_deleted_elsewhere(self):
+        dialog = self._dialog(names=("Regular", "Night", "Day"))
+        dialog.combo_pay_class.setEditText("")
+        self._click(dialog.btn_next)
+        self._delete_elsewhere(dialog, "1", "2")
+        self.assertEqual(
+            [record.pay_class_uid for record in dialog.get_results()],
+            ["", "pay-2", ""],
+        )
+
+    def test_a_deleted_pay_class_is_not_told_over_a_typed_name_or_after_closing(self):
+        for name in ("typed", "closed", "cleaned"):
+            with (
+                self.subTest(case=name),
+                patch(f"{_MODULE}.show_warning") as warning,
+            ):
+                dialog = self._dialog()
+                if name == "typed":
+                    dialog.combo_pay_class.setEditText("Weekend")
+                self._delete_elsewhere(dialog, "2")
+                if name == "closed":
+                    dialog.reject()
+                elif name == "cleaned":
+                    dialog.cleanup()
+                else:
+                    self.assertEqual(dialog.combo_pay_class.currentText(), "Weekend")
+                QtCore.QCoreApplication.processEvents()
+                warning.assert_not_called()
+
     def test_a_pay_class_deleted_elsewhere_is_cleared_for_its_employees(self):
         for left, shown, uids in (
             (PayClass("pay-1", "Regular"), "Regular", ["pay-1", "", ""]),
@@ -734,6 +866,93 @@ class EmployeeDetailFieldTests(unittest.TestCase):
                 self.assertEqual(options["used_pay_class_uids"], {"pay-1", "pay-2"})
                 self.assertEqual(options["initial_name"] or None, name)
                 self.assertTrue(dialog.isVisible())
+
+    def test_a_chosen_pay_class_stays_when_another_one_is_deleted_elsewhere(self):
+        for employees in (False, True):
+            with (
+                self.subTest(employees=employees),
+                patch(f"{_MODULE}.show_warning") as warning,
+            ):
+                dialog = self._dialog(names=("Regular", "Night", "Day"))
+                dialog.combo_pay_class.setCurrentIndex(2)
+                self._delete_elsewhere(dialog, "1", "3", employees=employees)
+                QtCore.QCoreApplication.processEvents()
+                warning.assert_not_called()
+                self.assertEqual(dialog.combo_pay_class.currentData(), "pay-3")
+
+    def test_each_change_of_another_user_is_shown(self):
+        dialog = self._dialog()
+        for mark in ("new", "newer"):
+            dialog.refresh_employees(
+                [Employee("emp-1", pay_class_uid="pay-1", **_values(mark))]
+            )
+            self.assertEqual(dialog.edit_city.text(), _values(mark)["city"])
+
+    def test_the_open_pay_class_list_follows_another_user(self):
+        dialog = self._dialog()
+        seen = []
+
+        def change(picker):
+            dialog.refresh_pay_classes([PayClass("pay-1", "Days")])
+            seen.append([entry.name for entry in picker.get_result().items])
+            picker.reject()
+            return picker.result()
+
+        with patch(f"{_MODULE}.PayrollClassListDialog.exec", change):
+            self._click(dialog._btn_pay_class_picker)
+        self.assertEqual(seen, [["Days"]])
+
+    def test_the_open_pay_class_list_closes_when_its_employee_is_deleted(self):
+        dialog = self._dialog()
+        seen = []
+
+        def remove(picker):
+            picker.show()
+            dialog.refresh_employees([])
+            seen.append(picker.isVisible())
+            return picker.result()
+
+        with patch(f"{_MODULE}.PayrollClassListDialog.exec", remove):
+            self._click(dialog._btn_pay_class_picker)
+        self.assertEqual(seen, [False])
+        self.assertFalse(dialog.isVisible())
+
+    def test_a_listed_or_empty_pay_class_is_accepted_without_reading_the_list(self):
+        for name in ("Regular", ""):
+            with self.subTest(name=name):
+                dialog = self._dialog()
+                dialog.set_pay_class_reader(lambda: None)
+                dialog.combo_pay_class.setEditText(name)
+                self._click(dialog.btn_ok)
+                self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+
+    def test_a_typed_pay_class_does_not_undo_a_change_of_another_employee(self):
+        dialog = self._dialog()
+        dialog.combo_pay_class.setEditText("Night")
+        dialog.refresh_employees(self._employees("1", "2", "3"))
+        self._click(dialog.btn_ok)
+        self.assertEqual(
+            [record.pay_class_uid for record in dialog.get_results()],
+            ["pay-2", "pay-1", "pay-1"],
+        )
+
+    def test_a_pay_class_given_elsewhere_is_shown_for_an_employee_without_one(self):
+        dialog = self._dialog(2)
+        dialog.refresh_employees(self._employees("1", "2", "3"))
+        self.assertEqual(dialog.combo_pay_class.currentData(), "pay-1")
+
+    def test_a_name_of_two_classes_stays_typed_when_one_is_deleted_in_the_list(self):
+        dialog = self._dialog(names=("Regular", "Night", "Night"))
+        dialog.combo_pay_class.setEditText("Night")
+
+        def delete_one(picker):
+            picker._persisted_deleted_uids.add("pay-3")
+            picker.reject()
+            return picker.result()
+
+        with patch(f"{_MODULE}.PayrollClassListDialog.exec", delete_one):
+            self._click(dialog._btn_pay_class_picker)
+        self.assertEqual(dialog.combo_pay_class.currentText(), "Night")
 
 
 class EmployeeDetailDialogLayoutTests(unittest.TestCase):

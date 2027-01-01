@@ -243,10 +243,12 @@ class AiChangesetStore:
             self._applied_order.append(changeset.uid)
             return self._put(replace(changeset, status=STATUS_APPLIED))
 
-    def mark_failed(self, uid: str) -> AiChangeset:
+    def mark_failed(self, uid: str, code: str = "") -> AiChangeset:
         with self._lock:
             changeset = self._require_status(uid, (STATUS_APPLYING,))
-            return self._put(replace(changeset, status=STATUS_FAILED))
+            return self._put(
+                replace(changeset, status=STATUS_FAILED, failure_code=code)
+            )
 
     def mark_undone(self, uid: str) -> AiChangeset:
         with self._lock:

@@ -62,9 +62,12 @@ class MasterDataReconciliationRelationshipTests(unittest.TestCase):
         with self.assertLogs("test", level="ERROR") as logs:
             imported = self._import(connection, ((10, 0, 1), (11, 1, 2)))
         self.assertFalse(imported)
-        self.assertIn("Imported master-data identity is ambiguous", logs.output[0])
-        self.assertIn("JobStatuses.Name", logs.output[0])
-        self.assertIn("matching UIDs 10, 11", logs.output[0])
+        self.assertEqual(
+            logs.records[0].getMessage(),
+            "Failed to write imported OST data to target.mdb: "
+            "AmbiguousMasterDataIdentityError",
+        )
+        self.assertIsNone(logs.records[0].exc_info)
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM Bids").fetchone()[0], 0
         )

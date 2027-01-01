@@ -203,7 +203,7 @@ class FakeLogger:
     def info(self, message, *args):
         self.records.append(("info", message % args if args else message))
 
-    def warning(self, message, *args, **_kwargs):
+    def warning(self, message, *args):
         self.records.append(("warning", message % args if args else message))
 
     def critical(self, message, *args):
@@ -271,7 +271,9 @@ class ApplicationStartupWiringTests(unittest.TestCase):
                 self.lifecycle if name == "lifecycle_orchestrator" else None
             )
         )
-        self.container = SimpleNamespace(get=lambda name: self.controller)
+        self.container = SimpleNamespace(
+            get=lambda name: self.controller if name == "app_controller" else None
+        )
         self.server_events = []
         self.server = SimpleNamespace(
             removeServer=lambda name: self.server_events.append(("remove", name)),
@@ -292,6 +294,7 @@ class ApplicationStartupWiringTests(unittest.TestCase):
     ):
         self.socket = FakeClientSocket(connects)
         args = file_args or ProjectFileArgs()
+        self.parsed_arguments = []
         self.style_calls = []
         self.theme_calls = []
 
@@ -305,7 +308,9 @@ class ApplicationStartupWiringTests(unittest.TestCase):
                 application_main, "_install_runtime_logging", return_value=self.logger
             ),
             patch.object(
-                application_main, "parse_project_file_args", return_value=args
+                application_main,
+                "parse_project_file_args",
+                side_effect=lambda argv: self.parsed_arguments.append(argv) or args,
             ),
             patch.object(
                 application_main.QtWidgets, "QApplication", return_value=self.app
@@ -392,6 +397,7 @@ class ApplicationStartupWiringTests(unittest.TestCase):
             ),
         )
         self.assertEqual(code, 3)
+        self.assertEqual(self.parsed_arguments, [["plan.ost"]])
         self.assertEqual(self.style_calls, [self.app])
         self.assertEqual(self.theme_calls, ["monokai"])
         self.assertEqual(
@@ -560,12 +566,26 @@ class SingleInstancePayloadTests(unittest.TestCase):
         self.assertEqual(queued, [args])
         self.assertEqual(logger.records, [])
 
+    def test_data_that_is_already_there_is_queued_once_when_it_disconnects(self):
+        args, payload = self.payload(files=[ParsedProjectFileArg("C:/a.ost", ".ost")])
+        socket = _startup_import_FragmentedLocalSocket()
+        socket.push(payload)
+        _server, queued, logger = self.install(socket)
+        self.assertEqual(queued, [])
+        socket.disconnect()
+        self.assertEqual(queued, [args])
+        self.assertEqual(logger.records, [])
+
     def test_malformed_payloads_are_logged_and_never_reach_the_window(self):
-        for label, data in {
-            "not json": b"{nope",
-            "wrong type": b'{"type":"shutdown"}',
-            "missing key": b'{"type":"open_project_files","files":[{"extension":".ost"}]}',
-        }.items():
+        for label, data, error_type in (
+            ("not json", b"{nope", "JSONDecodeError"),
+            ("wrong type", b'{"type":"shutdown"}', "ValueError"),
+            (
+                "missing key",
+                b'{"type":"open_project_files","files":[{"extension":".ost"}]}',
+                "KeyError",
+            ),
+        ):
             with self.subTest(label):
                 socket = _startup_import_FragmentedLocalSocket()
                 _server, queued, logger = self.install(socket)
@@ -574,7 +594,7 @@ class SingleInstancePayloadTests(unittest.TestCase):
                 self.assertEqual(queued, [])
                 self.assertEqual(
                     logger.messages("warning"),
-                    ["Ignoring malformed single-instance payload"],
+                    [f"Ignoring malformed single-instance payload: {error_type}"],
                 )
                 self.assertEqual(socket.delete_later_calls, 1)
 
@@ -669,6 +689,17 @@ class CrashReportingTests(unittest.TestCase):
             self.assertEqual(
                 crash_log.read_text(encoding="utf-8"), "previous crash\nnew crash\n"
             )
+
+    def test_the_crash_log_takes_any_character(self):
+        with patch.object(application_main, "open", create=True) as opened:
+            application_main._open_crash_log(Path("logs"))
+        self.assertEqual(opened.call_args.kwargs["encoding"], "utf-8")
+
+    def test_the_reported_version_is_the_one_of_the_app(self):
+        self.assertEqual(
+            application_main._resolve_app_version(),
+            application_main.UpdateCheckService.CURRENT_VERSION,
+        )
 
     def test_faulthandler_writes_to_the_crash_log_and_survives_setup_errors(self):
         with tempfile.TemporaryDirectory() as tmp:

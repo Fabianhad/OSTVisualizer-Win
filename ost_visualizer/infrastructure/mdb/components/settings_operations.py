@@ -2,9 +2,11 @@ import uuid
 from typing import Any
 
 from ....application.dtos.active_bid_locked_error import ActiveBidLockedError
+from ....application.dtos.name_changed_error import NameChangedError
 from ....domain.entities.area import BidAreaChangeset
 from ....domain.services.uom_service import normalize_uoms_for_calculations
 from ....shared.texts import (
+    BID_OWNED_IDENTITY_MESSAGE_UID_DOES_NOT_BELONG_TO_BIDS,
     SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE,
     SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS,
     SETTINGS_OPERATIONS_MESSAGE_BIDAREAS_CONTAINS_DUPLICATE_PENDING_IDENTITY,
@@ -68,6 +70,7 @@ from .overlay_rect import (
     replacement_overlay_storage_values,
 )
 from .serialization import encode_annotation_text
+from .shown_name import require_shown_name
 
 _BLANK_REFERENCES = (None, "", 0, "0")
 _COVER_SHEET_BID_COLUMNS = {
@@ -144,13 +147,17 @@ _SAVE_BID_AREAS_DELETE_2_SQL = "DELETE FROM {table} WHERE [BidAreaUID]=?"
 
 def _bidareas_uid_does_not_belong(uid, bid_uid) -> MissingBidOwnedUidError:
     return MissingBidOwnedUidError(
-        f"BidAreas.UID={uid} does not belong to Bids.UID={bid_uid}."
+        BID_OWNED_IDENTITY_MESSAGE_UID_DOES_NOT_BELONG_TO_BIDS.format(
+            table="BidAreas", uid=uid, bid_uid=bid_uid
+        ),
     )
 
 
 def _bidpagefolders_uid_does_not_belong(uid, bid_uid) -> MissingBidOwnedUidError:
     return MissingBidOwnedUidError(
-        f"BidPageFolders.UID={uid} does not belong to Bids.UID={bid_uid}.",
+        BID_OWNED_IDENTITY_MESSAGE_UID_DOES_NOT_BELONG_TO_BIDS.format(
+            table="BidPageFolders", uid=uid, bid_uid=bid_uid
+        ),
     )
 
 
@@ -1638,6 +1645,13 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     cursor, "CdnTypes", _named_updates(updated_rows)
                 )
                 for item in updated_rows:
+                    require_shown_name(
+                        cursor,
+                        "CdnTypes",
+                        int(item["uid"]),
+                        item.get("shown_name"),
+                        item.get("name", ""),
+                    )
                     self._execute_update_values(
                         cursor,
                         schema,
@@ -1672,7 +1686,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     )
                     uid_map[temp_uid] = str(assigned_uid)
                 return uid_map
-        except MissingMasterDataRowsError:
+        except (MissingMasterDataRowsError, NameChangedError):
             raise
         except Exception as exc:
             if self._record_caught_mutation_error(exc):

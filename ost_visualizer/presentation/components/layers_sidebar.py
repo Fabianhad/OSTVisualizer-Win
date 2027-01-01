@@ -27,10 +27,13 @@ from ..utils.typed_name import (
 )
 from .readable_panel import ReadablePanel
 
+_SHOWN_NAME_PROPERTY = "shown_name"
+
 
 class _TypedLayerName(NamedTuple):
     layer: BidLayer | None
     field: TypedText
+    shown_name: str = ""
 
 
 class _LayerVisibilityCheckBox(QtWidgets.QCheckBox):
@@ -53,7 +56,7 @@ class BidLayersSidebar(ReadablePanel):
     layer_usage_refresh_requested = Signal()
     layers_show_all = Signal(bool)
     layer_moved = Signal(str, int)
-    layer_renamed = Signal(str, str)
+    layer_renamed = Signal(str, str, str)
     typed_name_lost = Signal()
     typed_name_dropped = Signal()
 
@@ -165,6 +168,11 @@ class BidLayersSidebar(ReadablePanel):
             self._set_checkbox_checked(row, show)
             return
 
+    def set_layer_name(self, layer_uid: str, name: str) -> None:
+        for layer in self._layers:
+            if str(layer.uid) == str(layer_uid):
+                layer.name = name
+
     def set_all_layers_visible(self, show: bool) -> None:
         for row, layer in enumerate(self._layers):
             layer.show = bool(show)
@@ -209,8 +217,10 @@ class BidLayersSidebar(ReadablePanel):
     def set_interactive(self, enabled: bool) -> None:
         self._interactive = enabled
         if not enabled and self._pending_new_item is not None:
+            typed = self._typed_name()
             self._remove_pending_new_layer()
-            self.typed_name_lost.emit()
+            if typed is not None and typed.field.is_new():
+                self.typed_name_lost.emit()
         for checkbox in self._checkboxes:
             checkbox.setEnabled(enabled)
         self._sync_top_buttons()
@@ -242,10 +252,10 @@ class BidLayersSidebar(ReadablePanel):
         prev_selected = (
             self._pending_select_uid or pending_new_prev_uid or self._selected_uid
         )
-        reveal_selection = self._pending_select_uid is not None
+        reveal_selection = self._pending_select_uid in {layer.uid for layer in layers}
         self._pending_select_uid = None
         v_scroll = self._table.verticalScrollBar()
-        v_pos = v_scroll.value() if v_scroll else 0
+        v_pos = v_scroll.value()
         top_key = self._top_visible_layer_key()
         self._layers = layers
         self._checkboxes.clear()
@@ -273,7 +283,7 @@ class BidLayersSidebar(ReadablePanel):
             self._table.scrollToItem(
                 restore_top_item, QtWidgets.QAbstractItemView.ScrollHint.PositionAtTop
             )
-        elif v_scroll is not None:
+        elif not reveal_selection:
             v_scroll.setValue(v_pos)
         self._sync_top_buttons()
         self._refresh_selection_buttons()
@@ -285,9 +295,13 @@ class BidLayersSidebar(ReadablePanel):
         item = self._table.currentItem()
         if item is self._pending_new_item:
             return _TypedLayerName(None, field)
-        return _TypedLayerName(
-            self._layers[self._table.indexOfTopLevelItem(item)], field
-        )
+        layer = self._layers[self._table.indexOfTopLevelItem(item)]
+        return _TypedLayerName(layer, field, self._shown_name(layer, item))
+
+    def _shown_name(self, layer: BidLayer, item: QtWidgets.QTreeWidgetItem) -> str:
+        editor = self._table.itemWidget(item, 1)
+        shown = None if editor is None else editor.property(_SHOWN_NAME_PROPERTY)
+        return layer.name if shown is None else shown
 
     def _continue_typed_name(
         self, typed: _TypedLayerName, previous: list[BidLayer]
@@ -309,7 +323,10 @@ class BidLayersSidebar(ReadablePanel):
             self._on_add_clicked()
         else:
             self._start_edit(row)
-        typed.field.put_back(open_name_editor(self._table, 1))
+        editor = open_name_editor(self._table, 1)
+        if typed.layer is not None and typed.field.text != typed.field.stored:
+            editor.setProperty(_SHOWN_NAME_PROPERTY, typed.shown_name)
+        typed.field.put_back(editor)
 
     def _layers_of_another_bid(self, previous: list[BidLayer]) -> bool:
         shown, before = (
@@ -440,17 +457,17 @@ class BidLayersSidebar(ReadablePanel):
         if new_name == layer.name:
             return
         if self._is_duplicate_layer_name(new_name, layer.uid):
+            self._block_item_changed = True
+            item.setText(1, layer.name)
+            self._block_item_changed = False
             show_warning(
                 self,
                 LAYERS_SIDEBAR_TITLE_DUPLICATE_LAYER,
                 LAYERS_SIDEBAR_MESSAGE_LAYER_ALREADY_EXISTS.format(name=new_name),
                 validation=True,
             )
-            self._block_item_changed = True
-            item.setText(1, layer.name)
-            self._block_item_changed = False
             return
-        self.layer_renamed.emit(layer.uid, new_name)
+        self.layer_renamed.emit(layer.uid, new_name, self._shown_name(layer, item))
 
     def _commit_pending_new_layer(self, item: QtWidgets.QTreeWidgetItem) -> None:
         new_name = item.text(1).strip()

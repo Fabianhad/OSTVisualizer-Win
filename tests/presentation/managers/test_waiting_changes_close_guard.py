@@ -78,7 +78,11 @@ class WaitingChangesCloseGuardTests(unittest.TestCase):
                 database_id in self.dropped and database_id not in self.ended_workers
             ),
             reloading=self.reloading.__contains__,
-            writes_waiting_for_reconnect=lambda: self.kept if self.dropped else 0,
+            writes_waiting_for_reconnect=lambda database_id=None: (
+                self.kept
+                if database_id in self.dropped or (self.dropped and not database_id)
+                else 0
+            ),
             saves_still_running=lambda: self.running,
         )
         deferred = SimpleNamespace(
@@ -672,6 +676,62 @@ class WaitingChangesCloseGuardTests(unittest.TestCase):
                             answer,
                         )
                     self.assertIn(sentence, logged.output[0])
+
+    def ask_before_an_unload(self, *answers):
+        questions = []
+
+        def press(box):
+            questions.append(box.text())
+            self.button(box, answers[len(questions) - 1]).click()
+
+        with (
+            patch.object(QtWidgets.QMessageBox, "exec", press),
+            self.assertLogs(_LOGGER, "WARNING"),
+        ):
+            answer = self.guard.confirm_unload_without_reload(None, "Tower", _DROPPED)
+        self.assertEqual(len(questions), len(answers))
+        return answer, questions
+
+    def test_only_the_waiting_changes_of_the_unloaded_database_are_counted(self):
+        self.dropped.append(_HEALTHY)
+        self.states[_DROPPED] = SynchronizationState.RECONCILIATION_REQUIRED
+        self.assertEqual(self.guard.changes_waiting_for_a_reload(_DROPPED), 5)
+        self.assertEqual(self.guard.changes_waiting_for_a_reload(_HEALTHY), 0)
+        answer, [question] = self.ask_before_an_unload("Reload")
+        self.assertFalse(answer)
+        self.assertIn("5 changes of Tower are waiting", question)
+        self.assertEqual(self.reloaded, [("hold", _DROPPED), ("reload", _DROPPED)])
+
+    def test_only_a_needed_reload_with_changes_is_asked_about_at_an_unload(self):
+        for state in SynchronizationState:
+            with self.subTest(state=state):
+                self.states[_DROPPED] = state
+                needed = state == SynchronizationState.RECONCILIATION_REQUIRED
+                self.assertEqual(
+                    self.guard.changes_waiting_for_a_reload(_DROPPED),
+                    5 if needed else 0,
+                )
+        self.states[_HEALTHY] = SynchronizationState.RECONCILIATION_REQUIRED
+        self.assertEqual(self.guard.changes_waiting_for_a_reload(_HEALTHY), 0)
+        self.on_hold.add(_HEALTHY)
+        self.assertEqual(self.guard.changes_waiting_for_a_reload(_HEALTHY), 5)
+
+    def test_a_reload_that_does_not_start_asks_again_before_an_unload(self):
+        self.states[_DROPPED] = SynchronizationState.RECONCILIATION_REQUIRED
+        self.reload_starts = False
+        for last, answer in (("Cancel", False), ("Unload Anyway", True)):
+            with self.subTest(last):
+                self.assertIs(self.ask_before_an_unload("Reload", last)[0], answer)
+
+    def test_a_reload_with_nothing_left_to_save_does_not_ask_again(self):
+        self.states[_DROPPED] = SynchronizationState.RECONCILIATION_REQUIRED
+
+        def not_needed(_database_id):
+            self.states[_DROPPED] = SynchronizationState.HEALTHY
+            return False
+
+        with patch.object(self.guard._collaboration, "request_reload", not_needed):
+            self.assertIs(self.ask_before_an_unload("Reload")[0], False)
 
     def test_a_database_dropped_while_asking_is_awaited_too(self):
         box = self.ask()

@@ -21,8 +21,16 @@ class DatabaseWriteError(Exception):
     """Raised when the driver refused a write, which was rolled back."""
 
 
-class DatabaseCommitError(Exception):
+class SaveNeedsReloadError(Exception):
+    """Raised when a save ended so that the data has to be read again."""
+
+
+class DatabaseCommitError(SaveNeedsReloadError):
     """Raised when the commit itself failed, so the write may be stored."""
+
+
+class ReplacedEntryError(SaveNeedsReloadError):
+    """Raised when a project or bid is not the one in the list; nothing is stored."""
 
 
 class IMutationRecorder(Protocol):

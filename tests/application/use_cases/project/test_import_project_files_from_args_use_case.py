@@ -748,6 +748,43 @@ class ImportProjectFilesFromArgsTests(unittest.TestCase):
                 )
                 self.assertIsNone(logs.records[0].exc_info)
 
+    def test_an_uncertain_import_that_cannot_be_read_again_says_so_once(self):
+        results = [
+            import_args_use_case.ProjectFileImportResult(
+                source_path=name,
+                success=success,
+                message=message,
+                outcome_status=status,
+            )
+            for name, success, message, status in (
+                (
+                    "a.ost",
+                    False,
+                    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+                    MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+                ),
+                ("b.ost", False, "damaged", None),
+                ("c.ost", True, "imported", None),
+            )
+        ]
+        use_case = import_args_use_case.ImportProjectFilesFromArgsUseCase(
+            SimpleNamespace(reload_and_notify=lambda _path: False), None, None, None
+        )
+        refreshed = use_case.refresh_import_result(
+            import_args_use_case.ProjectFileImportBatchResult(
+                results=results, target_db_path="target.mdb", refresh_pending=True
+            )
+        )
+        uncertain, damaged, imported = refreshed.results
+        self.assertEqual(
+            uncertain.message,
+            UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
+            + " The data could not be read again, so what is shown may be out of date.",
+        )
+        self.assertEqual(damaged, results[1])
+        self.assertIs(imported.success, False)
+        self.assertNotIn("not certain", imported.message)
+
     def test_import_use_case_can_defer_refresh_until_requested(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1243,9 +1280,15 @@ class ImportProjectFilesFromArgsSecondPassTests(unittest.TestCase):
                     import_args_use_case.ProjectImportTarget("sql-database"),
                     completed.append,
                 )
-            self.assertEqual(len(logged.records), 1)
-            self.assertIn(str(source.resolve()), logged.records[0].getMessage())
-            self.assertIsNotNone(logged.records[0].exc_info)
+            self.assertEqual(
+                logged.output,
+                [
+                    (
+                        f"ERROR:{logger.name}:Project file import could not be queued "
+                        f"for {source.resolve()}: OSError"
+                    )
+                ],
+            )
             (result,) = completed[0].results
             self.assertEqual(
                 (result.success, result.message, result.outcome_status),
@@ -1307,8 +1350,15 @@ class ImportProjectFilesFromArgsSecondPassTests(unittest.TestCase):
                 result = use_case.execute(
                     parse_project_file_args([str(source)]), lambda _path: True
                 )
-            self.assertEqual(len(logged.records), 1)
-            self.assertIn(str(source.resolve()), logged.records[0].getMessage())
+            self.assertEqual(
+                logged.output,
+                [
+                    (
+                        f"ERROR:{logger.name}:Project file import failed for "
+                        f"{source.resolve()}: ValueError"
+                    )
+                ],
+            )
             (item,) = result.results
             self.assertEqual(
                 (item.success, item.message),
@@ -1707,6 +1757,7 @@ class ImportProjectFilesFromArgsSecondPassTests(unittest.TestCase):
                     parse_project_file_args([str(source)]), lambda _path: True
                 )
             self.assertEqual(len(logged.records), 1)
+            self.assertNotIn("corrupt", logged.output[0])
             self.assertEqual(
                 result.results[0].message,
                 "An unexpected error stopped the import. Please try again; if the "

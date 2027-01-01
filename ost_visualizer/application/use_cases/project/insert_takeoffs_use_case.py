@@ -28,7 +28,7 @@ class InsertTakeoffsUseCase:
         removed: RemovedTakeoffRows,
         restored_uids: Mapping[str, str],
         moved_uids: Mapping[str, str],
-    ) -> None:
-        self._writer.restore_removed_takeoff_rows(
+    ) -> int:
+        return self._writer.restore_removed_takeoff_rows(
             db_path, bid_uid, removed, restored_uids, moved_uids
         )

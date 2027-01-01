@@ -4,6 +4,7 @@ from unittest.mock import patch
 from ost_visualizer.presentation.utils.annotation_text_refusal import (
     refuse_unstorable_annotation_text,
     refuse_unstorable_notes,
+    show_blank_annotation_text,
 )
 
 _WARNING = "ost_visualizer.presentation.utils.annotation_text_refusal.show_warning"
@@ -40,6 +41,17 @@ class TextRefusalTests(unittest.TestCase):
             for notes in ("", "Cost 5 € and “quoted”"):
                 self.assertIs(refuse_unstorable_notes(None, notes), False)
         warning.assert_not_called()
+
+    def test_blank_text_is_told_as_a_check_of_the_input(self):
+        parent = object()
+        with patch(_WARNING) as warning:
+            show_blank_annotation_text(parent)
+        warning.assert_called_once_with(
+            parent,
+            "Annotation Text",
+            "Annotation text cannot be empty.",
+            validation=True,
+        )
 
 
 if __name__ == "__main__":

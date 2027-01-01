@@ -596,6 +596,9 @@ class ImportHandlerRefreshTests(unittest.TestCase):
             IMPORT_HANDLER_TITLE_IMPORT_ERROR,
             "The OST file is damaged or uses an unsupported format, so it cannot be "
             "imported.",
+            None,
+            context="Failed OST import of source.ost: damaged",
+            context_only=True,
         )
 
     def test_import_handler_warns_when_successful_import_cannot_refresh(self):
@@ -1110,7 +1113,11 @@ class ImportHandlerRefreshTests(unittest.TestCase):
                     critical.assert_not_called()
                 else:
                     critical.assert_called_once_with(
-                        None, expected_kind[1], expected_message
+                        None,
+                        expected_kind[1],
+                        expected_message,
+                        context=f"Failed OST import of source.ost: {status.value}",
+                        context_only=True,
                     )
                     warning.assert_not_called()
 
@@ -1407,7 +1414,8 @@ class ImportHandlerOutcomeFromResultTests(unittest.TestCase):
             IMPORT_HANDLER_TITLE_IMPORT_ERROR,
             _UNEXPECTED_OST_TEXT,
             error,
-            context="Error importing OST file",
+            context="Error importing OST file source.ost: RuntimeError",
+            context_only=True,
         )
 
     def test_a_refresh_failure_after_the_commit_is_logged(self):
@@ -1440,8 +1448,11 @@ class ImportHandlerOutcomeFromResultTests(unittest.TestCase):
             self._handler(service).import_ost()
         warning.assert_called_once()
         (record,) = logs.records
-        self.assertIs(record.exc_info[1], error)
-        self.assertIn("Error refreshing after OST import", record.getMessage())
+        self.assertIsNone(record.exc_info)
+        self.assertEqual(
+            record.getMessage(),
+            "Error refreshing after OST import of source.ost: RuntimeError",
+        )
 
     def test_an_error_before_the_commit_still_asks_to_try_again(self):
         error = _view_is_broken()
@@ -1460,14 +1471,15 @@ class ImportHandlerOutcomeFromResultTests(unittest.TestCase):
             IMPORT_HANDLER_TITLE_IMPORT_ERROR,
             _UNEXPECTED_OST_TEXT,
             error,
-            context="Error importing OST file",
+            context="Error importing OST file source.ost: RuntimeError",
+            context_only=True,
         )
 
     def test_an_import_that_did_not_commit_fails_for_every_dialog_code(self):
         for code in (self.ACCEPTED, self.REJECTED):
-            for result, expected in (
-                (_DAMAGED_OST, self.FAILED_TEXT),
-                (None, _UNEXPECTED_OST_TEXT),
+            for result, expected, cause in (
+                (_DAMAGED_OST, self.FAILED_TEXT, "damaged"),
+                (None, _UNEXPECTED_OST_TEXT, "unexpected"),
             ):
                 with self.subTest(code=code, result=result):
                     service = _import_workflow_FakeImportService()
@@ -1479,7 +1491,12 @@ class ImportHandlerOutcomeFromResultTests(unittest.TestCase):
                     info.assert_not_called()
                     warning.assert_not_called()
                     critical.assert_called_once_with(
-                        None, IMPORT_HANDLER_TITLE_IMPORT_ERROR, expected
+                        None,
+                        IMPORT_HANDLER_TITLE_IMPORT_ERROR,
+                        expected,
+                        None,
+                        context=f"Failed OST import of source.ost: {cause}",
+                        context_only=True,
                     )
 
     def test_a_crashed_worker_without_a_result_fails_for_every_dialog_code(self):
@@ -1497,21 +1514,16 @@ class ImportHandlerOutcomeFromResultTests(unittest.TestCase):
                     self.assertEqual(service.reloads, [])
                     info.assert_not_called()
                     warning.assert_not_called()
-                    if error is None:
-                        critical.assert_called_once_with(
-                            None,
-                            IMPORT_HANDLER_TITLE_IMPORT_ERROR,
-                            _UNEXPECTED_OST_TEXT,
-                        )
-                    else:
-                        critical.assert_called_once_with(
-                            None,
-                            IMPORT_HANDLER_TITLE_IMPORT_ERROR,
-                            _UNEXPECTED_OST_TEXT,
-                            error,
-                            context="OST import worker raised: worker died",
-                        )
-                        self.assertIs(critical.call_args.args[3], error)
+                    cause = "unexpected" if error is None else "RuntimeError"
+                    critical.assert_called_once_with(
+                        None,
+                        IMPORT_HANDLER_TITLE_IMPORT_ERROR,
+                        _UNEXPECTED_OST_TEXT,
+                        error,
+                        context=f"Failed OST import of source.ost: {cause}",
+                        context_only=True,
+                    )
+                    self.assertIs(critical.call_args.args[3], error)
 
     def _escaping_dialog_class(self, escape_after_result):
         RealProgressDialog = importlib.import_module(
@@ -1607,7 +1619,12 @@ class ImportHandlerOutcomeFromResultTests(unittest.TestCase):
                 info.assert_not_called()
                 warning.assert_not_called()
                 critical.assert_called_once_with(
-                    window, IMPORT_HANDLER_TITLE_IMPORT_ERROR, self.FAILED_TEXT
+                    window,
+                    IMPORT_HANDLER_TITLE_IMPORT_ERROR,
+                    self.FAILED_TEXT,
+                    None,
+                    context="Failed OST import of source.ost: damaged",
+                    context_only=True,
                 )
 
     def test_a_real_dialog_reports_a_raising_worker_as_a_failure_with_or_without_an_escape(
@@ -1629,10 +1646,124 @@ class ImportHandlerOutcomeFromResultTests(unittest.TestCase):
                     IMPORT_HANDLER_TITLE_IMPORT_ERROR,
                     _UNEXPECTED_OST_TEXT,
                     failure,
-                    context="OST import worker raised: source is unreadable",
+                    context="Failed OST import of source.ost: OSError",
+                    context_only=True,
                 )
                 self.assertIs(critical.call_args.args[3], failure)
                 logger.error.assert_not_called()
+
+
+class ImportHandlerLogTests(unittest.TestCase):
+    SOURCE = "C:/imports/source.ost"
+    CUSTOMER_TEXT = "Customer Smith offer 4711"
+    _handler = ImportHandlerOutcomeFromResultTests._handler
+    _fixed_code_dialog = ImportHandlerOutcomeFromResultTests._fixed_code_dialog
+
+    def _assert_logged(self, service, dialog_class, expected, *, box="critical"):
+        message_box = import_handler_module.QtWidgets.QMessageBox
+        with (
+            patch.object(
+                import_handler_module.QtWidgets.QFileDialog,
+                "getOpenFileName",
+                return_value=(self.SOURCE, ""),
+            ),
+            patch.object(import_handler_module, "ProgressDialog", dialog_class),
+            patch.object(message_box, box) as shown,
+            self.assertLogs(level="DEBUG") as logs,
+        ):
+            self._handler(service).import_ost()
+        shown.assert_called_once()
+        (record,) = logs.records
+        self.assertEqual(record.getMessage(), expected)
+        self.assertIsNone(record.exc_info)
+        return shown.call_args.args[2]
+
+    def _raising(self, error):
+        def fail(*_args):
+            raise error
+
+        return fail
+
+    def test_a_failed_refresh_logs_the_path_and_the_error_type_only(self):
+        service = _import_workflow_FakeImportService()
+        service.reload_and_notify = self._raising(RuntimeError(self.CUSTOMER_TEXT))
+        self._assert_logged(
+            service,
+            _import_workflow_FakeProgressDialog,
+            f"Error refreshing after OST import of {self.SOURCE}: RuntimeError",
+            box="warning",
+        )
+
+    def test_a_failed_worker_logs_the_path_and_the_error_type_only(self):
+        service = _import_workflow_FakeImportService()
+        service.next_result = None
+        self._assert_logged(
+            service,
+            self._fixed_code_dialog(
+                QtWidgets.QDialog.DialogCode.Accepted, ValueError(self.CUSTOMER_TEXT)
+            ),
+            f"Failed OST import of {self.SOURCE}: ValueError",
+        )
+
+    def test_a_failed_progress_window_logs_the_path_and_the_error_type_only(self):
+        error = KeyError(self.CUSTOMER_TEXT)
+
+        class BrokenDialog(_import_workflow_FakeProgressDialog):
+            def __init__(self, _filename, _task_fn, parent=None, label_text=None):
+                raise error
+
+        self._assert_logged(
+            _import_workflow_FakeImportService(),
+            BrokenDialog,
+            f"Error importing OST file {self.SOURCE}: KeyError",
+        )
+
+    def test_a_shared_import_that_cannot_be_queued_logs_the_error_type_only(self):
+        service = _import_workflow_FakeImportService()
+        service.sql_collaboration = True
+        service.queue_project_import = self._raising(RuntimeError(self.CUSTOMER_TEXT))
+        self._assert_logged(
+            service,
+            _import_workflow_FakeProgressDialog,
+            f"Error queueing OST import of {self.SOURCE}: RuntimeError",
+        )
+
+    def test_a_refused_import_shows_the_condition_name_but_logs_only_the_state(self):
+        text = f'A takeoff of the condition "{self.CUSTOMER_TEXT}" is invalid.'
+        service = _import_workflow_FakeImportService()
+        service.next_result = ImportResult(ImportStatus.INVALID_TAKEOFFS, text)
+        shown = self._assert_logged(
+            service,
+            _import_workflow_FakeProgressDialog,
+            f"Failed OST import of {self.SOURCE}: invalid_takeoffs",
+        )
+        self.assertEqual(shown, text)
+
+    def test_a_refused_shared_import_shows_the_condition_name_but_logs_only_the_state(
+        self,
+    ):
+        text = f'A takeoff of the condition "{self.CUSTOMER_TEXT}" is invalid.'
+        service = _import_workflow_FakeImportService()
+        service.sql_collaboration = True
+
+        def refuse(_source, _source_kind, _target_db, _project_uid, callback):
+            callback(
+                QueuedMutationResult(
+                    database_id="database",
+                    runtime_generation=1,
+                    operation_id=str(uuid.uuid4()),
+                    outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                    message=text,
+                )
+            )
+
+        service.queue_project_import = refuse
+        shown = self._assert_logged(
+            service,
+            _import_workflow_FakeProgressDialog,
+            f"Failed OST import of {self.SOURCE}: failed_before_commit",
+        )
+        self.assertEqual(shown, text)
 
 
 class ImportHandlerLocalImportResultTextTests(unittest.TestCase):
@@ -1671,7 +1802,7 @@ class ImportHandlerLocalImportResultTextTests(unittest.TestCase):
                 critical = self._failed(ImportResult(status, message))
                 self.assertEqual(
                     critical.call_args.args,
-                    (None, IMPORT_HANDLER_TITLE_IMPORT_ERROR, message),
+                    (None, IMPORT_HANDLER_TITLE_IMPORT_ERROR, message, None),
                 )
 
     def test_an_unexpected_failure_shows_the_unexpected_import_sentence(self):
@@ -1681,7 +1812,8 @@ class ImportHandlerLocalImportResultTextTests(unittest.TestCase):
         )
         critical = self._failed(ImportResult(ImportStatus.UNEXPECTED))
         self.assertEqual(
-            critical.call_args.args, (None, IMPORT_HANDLER_TITLE_IMPORT_ERROR, expected)
+            critical.call_args.args,
+            (None, IMPORT_HANDLER_TITLE_IMPORT_ERROR, expected, None),
         )
         error = RuntimeError("worker died")
         critical = self._failed(None, error)

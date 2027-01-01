@@ -1,6 +1,7 @@
 """The delete and the undo of plan items through the write service, in one transaction
 each, on Access and shared databases."""
 
+import json
 import logging
 import unittest
 import uuid
@@ -37,7 +38,11 @@ from ost_visualizer.application.use_cases.project.insert_annotations_use_case im
 from ost_visualizer.application.use_cases.project.insert_takeoffs_use_case import (
     InsertTakeoffsUseCase,
 )
+from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter
+from ost_visualizer.presentation.handlers.plan_view_action_handler import (
+    PlanViewActionHandler,
+)
 from ost_visualizer.presentation.services.annotation_write_coordinator import (
     AnnotationWriteCoordinator,
 )
@@ -52,6 +57,11 @@ from tests.integration.persistence import test_deleted_plan_items_return as rows
 
 _TABLES = ("BidTakeoffs", "BidALines", "BidDimensions", "BidArrows", "BidPercents")
 _COUNT_SQL = "SELECT COUNT(*) FROM {table}"
+_GUIDS_SQL = "SELECT [GUID] FROM [BidTakeoffs] ORDER BY [UID]"
+_SET_GUID_SQL = "UPDATE [BidTakeoffs] SET [GUID]=? WHERE [UID]=?"
+_TEXTS_SQL = "SELECT [Name], [BidLayerUID] FROM [BidTexts] ORDER BY [UID]"
+_SET_TEXT_LAYER_SQL = "UPDATE [BidTexts] SET [BidLayerUID]=? WHERE [UID]=?"
+_DELETE_LAYER_SQL = "DELETE FROM [BidLayers] WHERE [UID]=?"
 
 
 class _UndoOfDelete:
@@ -78,7 +88,8 @@ class _UndoOfDelete:
         service._sql_collaboration_provider = lambda: self.provider
         self.service = service
 
-    def mutate(self, _database, _resources, operation, **_options):
+    def mutate(self, _database, _resources, operation, **options):
+        self.required = options["guards"].required_existing
         with self.transaction():
             value = operation(Mock())
         self.stored_result = SqlProjectWriter._serialize_operation_result(value)
@@ -175,6 +186,92 @@ class _UndoOfDelete:
             self.assertEqual((owner, percent), (int(self.first), 40.0))
             saved = self.saved_annotations()
 
+    def text(self, layer):
+        uid = self.annotate("text", Text="Note")
+        self.execute(_SET_TEXT_LAYER_SQL, layer, int(uid))
+        return f"text/{uid}"
+
+    def text_layers(self):
+        return [row[1] for row in self.execute(_TEXTS_SQL)]
+
+    def test_nothing_stored_changes_through_a_delete_and_its_undo(self):
+        layer = self.annotation_layer()
+        self.text(None)
+        self.text(layer)
+        for uid, guid in ((self.first, "{A}"), (self.second, None)):
+            self.execute(_SET_GUID_SQL, guid, int(uid))
+        data = self.reader.get_bid_data(self.database, self.bid)
+        deleted = [item for item in data[1] if item.uid in (self.first, self.second)]
+        self.assertEqual(len(deleted), 2)
+        extras = {item.uid: {**data[9][item.uid], "GUID": "{OLD}"} for item in deleted}
+        saved = self.saved_annotations()
+        removed = self.delete_items([item.uid for item in deleted], saved)
+        self.assertEqual(self.text_layers(), [])
+        handler = PlanViewActionHandler.__new__(PlanViewActionHandler)
+        handler._annotation_writes = AnnotationWriteCoordinator
+        payload = handler._delete_restore_payload(
+            BidRef(self.database, self.bid), deleted, saved, extras, removed
+        )
+        self.execute(_SET_GUID_SQL, "{C}", int(self.third))
+        result = self.run_service("plan_items_paste", payload)
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(self.text_layers(), [None, layer])
+        self.assertEqual(result.authoritative_result.replaced_annotation_layers, ())
+        self.assertEqual([r[0] for r in self.execute(_GUIDS_SQL)], ["{C}", "{A}", None])
+
+    def layer(self, name="Walls"):
+        return int(self.writer.insert_layer(self.database, self.bid, name, 0))
+
+    def test_a_text_whose_layer_was_deleted_returns_on_the_annotation_layer(self):
+        layer, walls = self.annotation_layer(), self.layer()
+        doors = self.layer("Doors")
+        lost = self.text(walls)
+        self.text(layer)
+        self.text(doors)
+        saved = self.saved_annotations()
+        removed = self.delete_items([self.first], saved)
+        self.execute(_DELETE_LAYER_SQL, walls)
+        result = self.undo(removed, [self.first], saved)
+        self.restored_uid(result)
+        self.assertEqual(self.text_layers(), [layer, layer, doors])
+        self.assertEqual(
+            result.authoritative_result.replaced_annotation_layers,
+            ((lost, str(layer)),),
+        )
+        self.assertNotIn("layer", {item.resource_type for item in self.required})
+
+    def test_a_text_whose_layer_was_deleted_has_none_without_an_annotation_layer(self):
+        walls = self.layer()
+        lost = self.text(walls)
+        saved = self.saved_annotations()
+        removed = self.delete_items([self.first], saved)
+        self.execute(_DELETE_LAYER_SQL, walls)
+        self.execute(_DELETE_LAYER_SQL, self.annotation_layer())
+        result = self.undo(removed, [self.first], saved)
+        self.restored_uid(result)
+        self.assertEqual(self.text_layers(), [None])
+        self.assertEqual(
+            result.authoritative_result.replaced_annotation_layers, ((lost, ""),)
+        )
+
+    def test_a_layer_number_of_another_bid_is_a_missing_layer(self):
+        layer = self.annotation_layer()
+        other = self.writer.create_bid(self.database, None, {"job_name": "Other"})
+        foreign = self.writer.insert_layer(self.database, other, "Walls", 0)
+        self.text(int(foreign))
+        saved = self.saved_annotations()
+        result = self.undo(self.delete_items([], saved), [], saved)
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(self.text_layers(), [layer])
+
+    def test_a_line_shown_on_a_missing_layer_has_no_layer_to_replace(self):
+        self.annotate("line")
+        (line,) = self.saved_annotations()
+        line.layer_uid = "990"
+        result = self.undo(self.delete_items([], [line]), [], [line])
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(result.authoritative_result.replaced_annotation_layers, ())
+
     def test_an_item_follows_a_linked_takeoff_that_has_a_new_number(self):
         self.annotate("line", BidTakeoffFromUID=self.first)
         saved = self.saved_annotations()
@@ -205,12 +302,40 @@ class _UndoOfDelete:
         ((_uid, owner, percent, *_rest),) = self.execute(rows._PERCENTS_SQL)
         self.assertEqual((owner, percent), (int(new), 40.0))
 
+    def delete_with_a_lost_labor_activity(self):
+        for activity in (31, 32):
+            self.execute(rows._ACTIVITY_SQL, activity, int(self.condition))
+        for uid, percent, activity in ((5, 40.0, 31), (6, 60.0, 32), (7, 80.0, None)):
+            self.execute(
+                rows._PERCENT_SQL, uid, int(self.first), percent, activity, None, None
+            )
+        removed = self.delete_items([self.first])
+        self.execute("DELETE FROM [BidLaborActivity] WHERE [UID]=31")
+        return removed
+
+    def test_the_undo_counts_the_percent_entry_of_a_deleted_labor_activity(self):
+        removed = self.delete_with_a_lost_labor_activity()
+        result = self.undo(removed, [self.first])
+        new = int(self.restored_uid(result))
+        self.assertEqual(result.authoritative_result.percents_left_out, 1)
+        self.assertEqual(
+            [tuple(row)[1:4] for row in self.execute(rows._PERCENTS_SQL)],
+            [(new, 60.0, 32), (new, 80.0, None)],
+        )
+
+    def test_an_undo_that_restores_everything_counts_no_percent_entry(self):
+        saved = self.linked_items()
+        removed = self.delete_items([self.first], saved)
+        result = self.undo(removed, [self.first], saved)
+        self.assertEqual(result.authoritative_result.percents_left_out, 0)
+
     def test_an_undo_that_fails_at_its_last_step_leaves_nothing_behind(self):
         saved = self.linked_items()
         removed = self.delete_items([self.first], saved)
         before = self.counts()
         self.service._insert_annotations = SimpleNamespace(
-            execute=lambda *_arguments, **_options: []
+            execute=lambda *_arguments, **_options: [],
+            with_existing_layers=lambda _database, _bid, specs: specs,
         )
         try:
             result = self.undo(removed, [self.first], saved)
@@ -271,12 +396,9 @@ class SharedDatabaseUndoOfDeleteTests(
     def transaction(self):
         return self.writer._connection(self.database)
 
-    def test_the_undo_of_a_delete_whose_save_answer_was_lost_restores_every_link(self):
-        saved = self.linked_items()
-        before = self.counts()
-        self.delete_items([self.first], saved)
+    def recovered_answer(self, stored_result):
         request = self.provider.requests[-1][0]
-        recovered = SqlCollaborationCoordinator._recovered_authoritative_result(
+        return SqlCollaborationCoordinator._recovered_authoritative_result(
             request,
             DurableOperationResult(
                 database_id=request.database_id,
@@ -285,9 +407,43 @@ class SharedDatabaseUndoOfDeleteTests(
                 mutation_type=request.mutation_type.value,
                 request_hash=request.request_hash,
                 result_format_version=1,
-                result_payload=self.stored_result,
+                result_payload=stored_result,
             ),
         )
+
+    def test_an_undo_whose_save_answer_was_lost_still_counts_the_left_out_entry(self):
+        self.undo(self.delete_with_a_lost_labor_activity(), [self.first])
+        recovered = self.recovered_answer(self.stored_result)
+        self.assertEqual(recovered.percents_left_out, 1)
+        damaged = json.loads(self.stored_result)
+        damaged["value"]["percents_left_out"] = "one"
+        self.assertIsNone(self.recovered_answer(json.dumps(damaged)))
+
+    def test_an_undo_whose_save_answer_was_lost_still_names_the_replaced_layer(self):
+        layer, walls = self.annotation_layer(), self.layer()
+        lost = self.text(walls)
+        saved = self.saved_annotations()
+        removed = self.delete_items([self.first], saved)
+        self.execute(_DELETE_LAYER_SQL, walls)
+        self.undo(removed, [self.first], saved)
+        recovered = self.recovered_answer(self.stored_result)
+        self.assertEqual(recovered.replaced_annotation_layers, ((lost, str(layer)),))
+        for layers in ([], {lost: 7}):
+            damaged = json.loads(self.stored_result)
+            damaged["value"]["annotation_layers"] = layers
+            self.assertIsNone(self.recovered_answer(json.dumps(damaged)))
+
+    def test_a_delete_whose_save_answer_was_lost_still_knows_the_guid(self):
+        self.execute(_SET_GUID_SQL, "{A}", int(self.first))
+        self.delete_items([self.first])
+        recovered = self.recovered_answer(self.stored_result)
+        self.assertEqual(recovered.removed_takeoff_rows.guids, ((self.first, "{A}"),))
+
+    def test_the_undo_of_a_delete_whose_save_answer_was_lost_restores_every_link(self):
+        saved = self.linked_items()
+        before = self.counts()
+        self.delete_items([self.first], saved)
+        recovered = self.recovered_answer(self.stored_result)
         self.assertIsNotNone(recovered)
         result = self.undo(recovered.removed_takeoff_rows, [self.first], saved)
         new = self.restored_uid(result)

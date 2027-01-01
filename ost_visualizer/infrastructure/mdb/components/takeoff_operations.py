@@ -461,6 +461,7 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
         deleted = set(uids)
         percents: list[dict[str, object]] = []
         references: set[tuple[int, str, int]] = set()
+        guids: list[tuple[str, str | None]] = []
         with self._connection(db_path) as conn:
             schema = self._schema(conn)
             cursor = conn.cursor()
@@ -472,6 +473,13 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
                     dict(zip(columns, row, strict=True))
                     for row in self._rows_by_uid(
                         cursor, "BidPercents", columns, "BidTakeoffUID", uids
+                    )
+                ]
+            if schema.column_exists("BidTakeoffs", "GUID"):
+                guids = [
+                    (str(uid), None if guid is None else str(guid))
+                    for uid, guid in self._rows_by_uid(
+                        cursor, "BidTakeoffs", ("UID", "GUID"), "UID", uids
                     )
                 ]
             for column in TAKEOFF_SELF_REFERENCE_COLUMNS:
@@ -491,6 +499,7 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
                 (str(owner), column, str(target))
                 for owner, column, target in sorted(references)
             ),
+            tuple(guids),
         )
 
     def restore_removed_takeoff_rows(
@@ -500,14 +509,16 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
         removed: RemovedTakeoffRows,
         restored_uids: Mapping[str, str],
         moved_uids: Mapping[str, str],
-    ) -> None:
+    ) -> int:
         with self._connection(db_path) as conn:
             schema = self._schema(conn)
             cursor = conn.cursor()
             self._restore_takeoff_references(
                 cursor, bid_uid, removed, restored_uids, moved_uids
             )
-            self._restore_takeoff_percents(cursor, schema, removed, restored_uids)
+            return self._restore_takeoff_percents(
+                cursor, schema, removed, restored_uids
+            )
 
     def _restore_takeoff_references(
         self,
@@ -542,12 +553,13 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
 
     def _restore_takeoff_percents(
         self, cursor, schema, removed: RemovedTakeoffRows, restored_uids
-    ) -> None:
+    ) -> int:
         rows = [
             row
             for row in removed.percents
             if str(row["BidTakeoffUID"]) in restored_uids
         ]
+        wanted_count = len(rows)
         for relationship in BID_RELATIONSHIPS:
             column = relationship.child_column
             if relationship.child_table != "BidPercents" or column == "BidTakeoffUID":
@@ -582,6 +594,7 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
                 ("BidTakeoffUID",),
                 "restore_takeoff_percents",
             )
+        return wanted_count - len(rows)
 
     def insert_takeoffs(
         self,
@@ -707,7 +720,7 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
                                 continue
                             if cross_bid and col_name in self._TAKEOFF_BID_SCOPED_FKS:
                                 typed_values[col_name] = None
-                            elif col_name == "GUID":
+                            elif col_name == "GUID" and not spec.keeps_guid:
                                 typed_values[col_name] = (
                                     "{" + str(uuid.uuid4()).upper() + "}"
                                 )

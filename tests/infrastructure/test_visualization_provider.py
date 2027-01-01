@@ -486,6 +486,7 @@ class ThreejsExportLayerTests(unittest.TestCase):
                 "areas",
                 "page_image_layer",
                 "subtitle",
+                "on_page_without_drawing",
             )
         }
         options = strategy.get_export_options(

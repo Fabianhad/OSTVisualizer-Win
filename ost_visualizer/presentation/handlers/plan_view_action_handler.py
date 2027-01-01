@@ -130,6 +130,7 @@ from ..utils.font_catalog import resolve_font_definition
 from ..utils.keyword_options import reject_unknown_options
 from ..utils.lock_refusal import (
     EDIT_LEASE_REFUSED,
+    cancellation_reason,
     is_bid_locked_refusal,
     local_refusal_result,
     log_lock_refusal,
@@ -3867,7 +3868,7 @@ class PlanViewActionHandler:
             )
         self._event_bus.publish(
             AppEvents.STATUS_NOTICE,
-            message=message,
+            message=f"{message} {cancellation_reason(result)}".rstrip(),
             unsaved_change=bool(lost_edit_message(result)),
         )
 
@@ -4052,7 +4053,7 @@ class PlanViewActionHandler:
     def _tell_refused_placement(
         self, result: QueuedMutationResult, pending: _PendingTakeoffPlacement
     ) -> None:
-        if not is_bid_locked_refusal(result):
+        if not (is_bid_locked_refusal(result) or result.bid_damaged):
             self._notify_rejected_placement(result, pending)
         elif set(pending.pending_uids) - pending.deleted_pending_uids:
             self._notify_lost_edit(result, pending.pending_uids)
@@ -5577,6 +5578,10 @@ class PlanViewActionHandler:
         saved_takeoff_extras: dict,
         removed_rows: RemovedTakeoffRows | None = None,
     ) -> PlanItemsPastePayload:
+        guids = {
+            uid: {"GUID": guid}
+            for uid, guid in (() if removed_rows is None else removed_rows.guids)
+        }
         return PlanItemsPastePayload(
             source_bid_uid=str(bid_ref.bid_uid),
             destination_bid_uid=str(bid_ref.bid_uid),
@@ -5591,9 +5596,13 @@ class PlanViewActionHandler:
                     curve=item.curve,
                     rotation=item.rotation,
                     is_negative=item.is_negative,
-                    raw_extras=self._extras_without_takeoff_references(
-                        saved_takeoff_extras.get(item.uid, {})
-                    ),
+                    raw_extras={
+                        **self._extras_without_takeoff_references(
+                            saved_takeoff_extras.get(item.uid, {})
+                        ),
+                        **guids.get(str(item.uid), {}),
+                    },
+                    keeps_guid=str(item.uid) in guids,
                 )
                 for item in saved_takeoffs
             ),
@@ -5688,7 +5697,6 @@ class PlanViewActionHandler:
             result = self._write_svc.execute_plan_items_paste_local(
                 bid_ref.file_path,
                 restore_payload,
-                dependency_resources=dependency_resources,
                 publish_database_refreshed_after_write=False,
             )
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
@@ -5700,6 +5708,7 @@ class PlanViewActionHandler:
                 result,
             ):
                 return False
+            self._annotation_writes.tell_restore_changes(result.authoritative_result)
             self._rebind_restored_takeoff_history(
                 bid_ref, targets, takeoff_map, current["suspended_targets"]
             )
@@ -5845,6 +5854,9 @@ class PlanViewActionHandler:
             def completed(result: QueuedMutationResult) -> None:
                 if result.outcome_status == MutationOutcomeStatus.COMMITTED:
                     takeoff_map, annotation_map = self._created_uid_maps(result)
+                    self._annotation_writes.tell_restore_changes(
+                        result.authoritative_result
+                    )
                     self._rebind_restored_takeoff_history(
                         bid_ref, targets, takeoff_map, current["suspended_targets"]
                     )
@@ -6325,7 +6337,9 @@ class PlanViewActionHandler:
             )
             self._annotation_writes.project_inserted_annotations(
                 annotation_uids,
-                list(payload.annotation_specs),
+                self._annotation_writes.annotation_specs_with_stored_layers(
+                    payload, authoritative
+                ),
                 ref_remap=ref_remap,
             )
         return True

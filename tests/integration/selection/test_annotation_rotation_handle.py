@@ -164,6 +164,7 @@ class TextAnnotationRotationHandleTests(unittest.TestCase):
         requested = []
         self.view.cursor_mode_change_requested.connect(requested.append)
         QTest.keyClick(self.view, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyRelease(self.view, Qt.Key.Key_Control)
         self.assertEqual(self.view._cursor_mode, CURSOR_MODE_ROTATE)
         self.assertIsNotNone(self.view._rotate_handle_item)
         return requested

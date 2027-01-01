@@ -36,7 +36,7 @@ from ..dtos.waiting_sql_change_dtos import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Set
 
     from ..dtos.collaboration_dtos import QueuedMutationRequest, ResourceRef
     from ..interfaces.i_waiting_sql_change_journal import IWaitingSqlChangeJournal
@@ -93,6 +93,7 @@ class WaitingSqlChangeKeeper:
         self._unmoved_files: dict[str, str] = {}
         self._files_in_use: set[str] = set()
         self._queued_ids: set[str] = set()
+        self._ids_without_content: set[str] = set()
         self._read_files: set[str] = set()
         self._read_before_restore: set[str] = set()
         self._forgotten_since_save: dict[str, set[str]] = {}
@@ -131,9 +132,10 @@ class WaitingSqlChangeKeeper:
                     self._guids[database_id] = database_guid or self._guids.get(
                         database_id, ""
                     )
-                    changes[request.operation_id] = self._change_of(
-                        request, base_versions
-                    )
+                    change = self._change_of(request, base_versions)
+                    changes[request.operation_id] = change
+                    if change.payload is None and request.payload is not None:
+                        self._ids_without_content.add(request.operation_id)
                     added.add(database_id)
                 self._queued_ids.add(request.operation_id)
             for database_id in added:
@@ -178,6 +180,7 @@ class WaitingSqlChangeKeeper:
     ) -> None:
         with self._lock:
             self._queued_ids.discard(operation_id)
+            self._ids_without_content.discard(operation_id)
             for database_id, changes in self._changes.items():
                 if changes.pop(operation_id, None) is not None:
                     self._forgotten_since_save.setdefault(database_id, set()).add(
@@ -257,6 +260,21 @@ class WaitingSqlChangeKeeper:
     def file_in_use(self, database_id: str) -> bool:
         with self._lock:
             return database_id in self._files_in_use
+
+    def all_in_file(self, database_id: str) -> bool:
+        with self._lock:
+            return self._in_file_locked(
+                database_id, self._changes.get(database_id, {}).keys()
+            )
+
+    def are_in_file(self, database_id: str, operation_ids: Set[str]) -> bool:
+        with self._lock:
+            return self._in_file_locked(database_id, operation_ids)
+
+    def _in_file_locked(self, database_id: str, operation_ids: Set[str]) -> bool:
+        return operation_ids <= (
+            self._ids_in_file.get(database_id, set()) - self._ids_without_content
+        )
 
     def _keeps_its_file_locked(self, database_id: str) -> bool:
         return database_id in self._files_in_use or database_id in self._unmoved_files

@@ -601,6 +601,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
             event_bus=None,
             file_state_model=_State(),
             services=FileOperationHandlerServices(
+                close_guard=_NO_RELOAD_NEEDED,
                 cleanup_deleted_files_use_case=SimpleNamespace(
                     execute_and_save=lambda: None
                 ),
@@ -715,6 +716,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
             event_bus=None,
             file_state_model=state,
             services=FileOperationHandlerServices(
+                close_guard=_NO_RELOAD_NEEDED,
                 cleanup_deleted_files_use_case=SimpleNamespace(
                     execute_and_save=lambda: None
                 ),
@@ -1851,6 +1853,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=_State(),
             services=FileOperationHandlerServices(
+                close_guard=_NO_RELOAD_NEEDED,
                 cleanup_deleted_files_use_case=SimpleNamespace(
                     execute_and_save=lambda: None
                 ),
@@ -1996,7 +1999,8 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                             cancel_for_file=cancelled.append,
                         ),
                         close_guard=SimpleNamespace(
-                            confirm_unload_without_settings=lambda *_question: False
+                            changes_waiting_for_a_reload=lambda _database_id: 0,
+                            confirm_unload_without_settings=lambda *_question: False,
                         ),
                         ui_access_manager=SimpleNamespace(
                             is_allowed=lambda _feature: True
@@ -2055,6 +2059,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=_State(),
             services=FileOperationHandlerServices(
+                close_guard=_NO_RELOAD_NEEDED,
                 cleanup_deleted_files_use_case=SimpleNamespace(),
                 file_loading_service=SimpleNamespace(is_loaded=lambda _locator: True),
                 working_directory_service=None,
@@ -2187,6 +2192,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=_State(),
             services=FileOperationHandlerServices(
+                close_guard=_NO_RELOAD_NEEDED,
                 cleanup_deleted_files_use_case=SimpleNamespace(),
                 file_loading_service=SimpleNamespace(is_loaded=lambda _locator: True),
                 working_directory_service=None,
@@ -2256,6 +2262,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             event_bus=SimpleNamespace(publish=lambda *_args, **_kwargs: None),
             file_state_model=state,
             services=FileOperationHandlerServices(
+                close_guard=_NO_RELOAD_NEEDED,
                 cleanup_deleted_files_use_case=SimpleNamespace(),
                 file_loading_service=SimpleNamespace(is_loaded=lambda _locator: True),
                 working_directory_service=None,
@@ -2870,6 +2877,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
 
 
 _FOH = "ost_visualizer.presentation.handlers.file_operation_handler"
+_NO_RELOAD_NEEDED = SimpleNamespace(changes_waiting_for_a_reload=lambda _database_id: 0)
 
 
 def _not_ready_message(detail):
@@ -3743,6 +3751,7 @@ class _FlowFixture(unittest.TestCase):
         self.deferred.has_held_settings.return_value = False
         self.deferred.waiting_settings.return_value = 1
         self.guard = _shared_autospec(WaitingChangesCloseGuard)
+        self.guard.changes_waiting_for_a_reload.return_value = 0
         self.guard.confirm_unload_without_settings.return_value = False
         self.deferred.flush_for_file.side_effect = lambda locator: (
             self.log.append(("flush", locator)) or True

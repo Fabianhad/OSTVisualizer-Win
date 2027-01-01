@@ -212,6 +212,7 @@ UNREAD_TABLES_LABEL_DATABASE_SETTINGS = "database settings"
 UNREAD_TABLES_LABEL_LABOR_ACTIVITIES = "labor activities"
 UNREAD_TABLES_LABEL_MARKED_PAGES = "marked pages"
 UNREAD_TABLES_LABEL_NOTES = "notes"
+UNREAD_TABLES_LABEL_OTHER_RECORDS = "other records ({tables})"
 UNREAD_TABLES_LABEL_PLAN_ROOMS = "plan rooms"
 UNREAD_TABLES_LABEL_PROJECTS = "projects"
 UNREAD_TABLES_LABEL_TAKEOFF_TOTALS = "takeoff totals"
@@ -433,6 +434,19 @@ PROJECT_WRITE_SERVICE_MESSAGE_THESE_LAYERS_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER
 )
 PROJECT_WRITE_SERVICE_MESSAGE_SOME_LAYERS_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER = (
     "Some layers were not changed because another user is editing them."
+)
+PROJECT_WRITE_SERVICE_LOG_PAGES_WERE_LEFT_OUT_OF_A_PAGE_CHANGE = (
+    "Pages were left out of a page change because another session holds their edit "
+    "lock: {page_uids}"
+)
+PROJECT_WRITE_SERVICE_MESSAGE_THE_PAGE_WAS_NOT_CHANGED_BECAUSE_ANOTHER_USER = (
+    'The page "{name}" was not changed because another user is editing it.'
+)
+PROJECT_WRITE_SERVICE_MESSAGE_THESE_PAGES_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER = (
+    "These pages were not changed because another user is editing them: {names}."
+)
+PROJECT_WRITE_SERVICE_MESSAGE_SOME_PAGES_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER = (
+    "Some pages were not changed because another user is editing them."
 )
 PROJECT_WRITE_SERVICE_MESSAGE_DATABASE_RELOAD_FAILED_AFTER_SAVING_CONDITION = (
     "Database reload failed after saving condition."
@@ -688,9 +702,6 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE = (
 SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_CLEANUP_FAILED_FOR = (
     "SQL collaboration cleanup failed for {database_id}."
 )
-SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_MUTATION = (
-    "SQL collaboration stopped before the mutation was queued."
-)
 SQL_COLLABORATION_COORDINATOR_MESSAGE_RELOADING_THE_LATEST_CHANGES_FROM_THE_DATABASE = (
     "Reloading the latest changes from the database."
 )
@@ -716,8 +727,14 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_MUTATION_COMMITTED_BUT_PROJECTION_FAIL
 SQL_COLLABORATION_COORDINATOR_MESSAGE_COLLABORATION_STOPPED_BEFORE_THE_EDIT_LEASE = (
     "SQL collaboration stopped before the edit lease became active."
 )
-SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED = (
-    "SQL collaboration stopped before the queued mutation was executed."
+SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_WAS_CLOSED_BEFORE_THE = (
+    "The database was closed before the change was sent."
+)
+SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_HAD_TO_BE_RELOADED_BEFORE = (
+    "The database had to be reloaded before the change was sent."
+)
+SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_IS_BEING_CLOSED_OR = (
+    "The database is being closed or reconnected."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_EDIT_LOCK_COULD_NOT_BE_OBTAINED = (
     "The edit lock could not be obtained because the connection was interrupted. "
@@ -825,8 +842,8 @@ SQL_COLLABORATION_COORDINATOR_LABEL_PROJECT = "project"
 SQL_COLLABORATION_COORDINATOR_LABEL_PROJECT_IMPORT = "project import"
 
 
-SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_AFTER_AN_UNEXPECTED = (
-    "SQL collaboration stopped after an unexpected internal error."
+SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CONNECTION_TO_THE_DATABASE_STOPPED = (
+    "The connection to the database stopped after an unexpected error."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_WORKER_COULD_NOT_COMPLETE_SESSION_CLEANUP = (
     "The SQL collaboration worker could not complete session cleanup."
@@ -862,8 +879,8 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_WORKER_COULD_NOT_PUBLISH_EDIT_LEASE_LOSS =
 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_FAILED_SQL_COLLABORATION_WORKER_COULD = (
     "The failed SQL collaboration worker could not reset its session."
 )
-SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_EDIT_PERMISSIONS_OR_SCHEMA_TRUST = (
-    "SQL edit permissions or schema trust changed."
+SQL_COLLABORATION_COORDINATOR_MESSAGE_YOUR_PERMISSION_TO_EDIT_THIS_DATABASE = (
+    "Your permission to edit this database or its structure changed."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_JOURNAL_COULD_NOT = (
     "The SQL operation journal could not record the mutation before execution."
@@ -1091,6 +1108,9 @@ BID_OWNED_IDENTITY_MESSAGE_THE_PLAN_OWNERSHIP_SNAPSHOT_MUST_COVER = (
 )
 BID_OWNED_IDENTITY_MESSAGE_THE_TAKEOFF_OWNERSHIP_CHANGED_BEFORE_THE = (
     "The takeoff ownership changed before the Plan mutation started."
+)
+BID_OWNED_IDENTITY_MESSAGE_UID_DOES_NOT_BELONG_TO_BIDS = (
+    "{table}.UID={uid} does not belong to Bids.UID={bid_uid}."
 )
 BID_OWNED_IDENTITY_MESSAGE_HAS_NO_ROW_FOR_UID_THE = (
     "{table} has no row for UID {missing}; the requested authoritative owner does "
@@ -1386,8 +1406,56 @@ OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED = (
 )
 OST_IMPORTER_MESSAGE_THE_OST_FILE_WAS_NOT_IMPORTED_BECAUSE_A_NOTE = (
     "The OST file was not imported because this database cannot store the character "
-    '"{character}" ({code_point}) in a note or comment of the file. Remove or replace '
-    "that character, then try again."
+    '"{character}" ({code_point}) in a note, comment, text or callout of the file. '
+    "Remove or replace that character, then try again."
+)
+OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_TAKEOFF_OF_THE_CONDITION = (
+    "The file was not imported because it has a takeoff of the condition "
+    '"{condition_name}", and that condition has no bid number in the file. '
+    "The imported bid could not be opened."
+)
+OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_NEITHER_A_NAME = (
+    "The file was not imported because it has a takeoff of a condition that has "
+    "neither a name nor a bid number in the file. The imported bid could not be "
+    "opened."
+)
+OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_TAKEOFF_ON_THE_PAGE = (
+    'The file was not imported because it has a takeoff on the page "{page_name}", '
+    "and that page has no bid number in the file. The imported bid could not be "
+    "opened."
+)
+OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_TAKEOFF_ON_A_PAGE_THAT = (
+    "The file was not imported because it has a takeoff on a page that has neither a "
+    "name nor a bid number in the file. The imported bid could not be opened."
+)
+OST_IMPORTER_MESSAGE_CONDITION_ON_THE_PAGE_CUTOUT = (
+    'The file was not imported because a takeoff of the condition "{condition_name}" on '
+    'the page "{page_name}" has no bid number in the file, but a cutout or another '
+    "takeoff belongs to it. The imported bid could not be opened."
+)
+OST_IMPORTER_MESSAGE_CONDITION_ON_A_PAGE_WITHOUT_A_NAME_CUTOUT = (
+    'The file was not imported because a takeoff of the condition "{condition_name}" on '
+    "a page without a name has no bid number in the file, but a cutout or another "
+    "takeoff belongs to it. The imported bid could not be opened."
+)
+OST_IMPORTER_MESSAGE_CONDITION_WITHOUT_A_NAME_ON_THE_PAGE_CUTOUT = (
+    "The file was not imported because a takeoff of a condition without a name on the "
+    'page "{page_name}" has no bid number in the file, but a cutout or another takeoff '
+    "belongs to it. The imported bid could not be opened."
+)
+OST_IMPORTER_MESSAGE_CONDITION_WITHOUT_A_NAME_ON_A_PAGE_CUTOUT = (
+    "The file was not imported because a takeoff of a condition without a name on a "
+    "page without a name has no bid number in the file, but a cutout or another "
+    "takeoff belongs to it. The imported bid could not be opened."
+)
+OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_THE_AREA = (
+    'The file was not imported because the area "{area_name}" has no bid number in the '
+    "file, but another area lies inside it. The imported bid could not be opened."
+)
+OST_IMPORTER_MESSAGE_THE_FILE_WAS_NOT_IMPORTED_AN_AREA = (
+    "The file was not imported because an area that has neither a name nor a bid "
+    "number in the file has another area inside it. The imported bid could not be "
+    "opened."
 )
 OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED = (
     "The OSP file is damaged or uses an unsupported format, so it cannot be imported."
@@ -1932,6 +2000,10 @@ AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE = (
     "changeset cannot create its conditions. Open the bid again in OST Visualizer, "
     "then call apply_changeset again."
 )
+AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE_READ_SO_NOTHING = (
+    "The condition folders could not be read, so nothing was written. Open the bid "
+    "again in OST Visualizer, then propose the change again."
+)
 AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_LEAK_CHECK_SKIPPED = "leak check skipped"
 AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THIS_REGION_WAS_NOT_CHECKED_FOR = (
     "This region was not checked for openings into neighboring areas because "
@@ -2196,6 +2268,14 @@ OST_EXPORTER_MESSAGE_ITEMS_WERE_LEFT_OUT_OF_THE_FILE = (
     "{item_count} items were left out of the file because they refer to data that is "
     "missing from this bid: {kinds}."
 )
+OST_EXPORTER_MESSAGE_LINK_WAS_REMOVED_FROM_THE_FILE = (
+    "1 link was removed from the file because it refers to data that is missing from "
+    "this bid: {kinds}. The item itself was exported."
+)
+OST_EXPORTER_MESSAGE_LINKS_WERE_REMOVED_FROM_THE_FILE = (
+    "{link_count} links were removed from the file because they refer to data that is "
+    "missing from this bid: {kinds}. The items themselves were exported."
+)
 OST_EXPORTER_MESSAGE_SOME_TEXTS_CONTAINED_CHARACTERS_THAT = (
     "Some texts contained characters that the exported file cannot store. These "
     "characters were removed from the file."
@@ -2341,8 +2421,7 @@ MDB_WRITER_LOG_THE_MDB_TRANSACTION_COULD_NOT_BE = (
 )
 OSP_IMPORTER_LOG_OSP_IMPORT_COULD_NOT_RESOLVE_REFERENCED = (
     "OSP import could not resolve {missing_path_count} referenced image(s) in the "
-    "package. Import will continue and preserve those original paths. First "
-    "missing source path: {first_missing_path}"
+    "package. Import will continue and preserve those original paths."
 )
 OST_IMPORTER_LOG_DISCARDED_STALE_NAMED_VIEW_S_AND = (
     "Discarded {stale_uid_count} stale Named View(s) and {discarded_link_count} "
@@ -2441,6 +2520,10 @@ WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_COULD_NOT = (
 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_WAITING_CHANGES_COULD_NOT_BE_LOADED = (
     "The waiting changes could not be loaded because another program is using "
     "their file."
+)
+SQL_COLLABORATION_COORDINATOR_MESSAGE_WAITING_CHANGES_ARE_ONLY_IN_MEMORY = (
+    "Waiting changes are only in memory and will be lost if OST Visualizer "
+    "closes before they are saved to the database."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_ANOTHER_USER = (
     "Changes made before the restart were not saved because another user "
@@ -2542,6 +2625,36 @@ UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED = (
     "last step of saving. The Undo history was cleared. Check the change before you "
     "continue."
 )
+UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED_HERE = (
+    "It is not certain that your change was saved, because the database failed at the "
+    "last step of saving. The Undo history was cleared here and in other windows. "
+    "Check the change before you continue."
+)
+UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED_IN_OTHER = (
+    "It is not certain that your change was saved, because the database failed at the "
+    "last step of saving. The Undo history was cleared in other windows. Check the "
+    "change before you continue."
+)
+UNCERTAIN_SAVE_MESSAGE_THE_UNDO_HISTORY_WAS_CLEARED = (
+    "{message} The Undo history was cleared. Check the list before you continue."
+)
+UNCERTAIN_SAVE_MESSAGE_THE_UNDO_HISTORY_WAS_CLEARED_HERE = (
+    "{message} The Undo history was cleared here and in other windows. Check the list "
+    "before you continue."
+)
+UNCERTAIN_SAVE_MESSAGE_THE_UNDO_HISTORY_WAS_CLEARED_IN_OTHER = (
+    "{message} The Undo history was cleared in other windows. Check the list before "
+    "you continue."
+)
+UNCERTAIN_SAVE_MESSAGE_CHECK_THE_LIST = "{message} Check the list before you continue."
+UNCERTAIN_SAVE_MESSAGE_THE_DATA_COULD_NOT_BE_READ_AGAIN = (
+    "{message} The data could not be read again, so what is shown may be out of date."
+)
+# Known entries
+KNOWN_ENTRIES_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED = (
+    "Your change was not saved, because the project or bid it belongs to was renamed, "
+    "deleted or replaced elsewhere."
+)
 # Workspace state
 WORKSPACE_STATE_LOG_REPLACED = (
     "Unreadable workspace state is replaced by its default (%s); %s"
@@ -2552,3 +2665,7 @@ WORKSPACE_STATE_LOG_NO_COPY_COULD_BE_KEPT = (
 )
 # MCP server, module mcp_server.server
 SERVER_MESSAGE_THE_READ_FAILED = "The read failed."
+# Application, module application.dtos.name_changed_error
+NAME_CHANGED_ERROR_MESSAGE_THE_STORED_NAME_IS_NOT_THE = (
+    "The stored name is not the name that was shown."
+)

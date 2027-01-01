@@ -1905,6 +1905,20 @@ class SettingsReaderUnlistedColumnsTests(unittest.TestCase):
                     getattr(reader, method)("x.mdb", *args)
                 self.assertEqual(unread.exception.table, table)
 
+    def test_a_table_whose_columns_cannot_be_listed_never_reads_as_empty(self):
+        class Reader(_InspectedReader, BidDataReaderMixin):
+            pass
+
+        for method, args, table in (
+            ("get_settings_defaults", (), "Settings"),
+            ("get_cover_sheet_data", ("7",), "Bids"),
+        ):
+            with self.subTest(method=method):
+                reader = Reader(_UnlistedColumnsConnection(table))
+                with self.assertRaises(MdbReadError) as unread:
+                    getattr(reader, method)("x.mdb", *args)
+                self.assertEqual(unread.exception.table, table)
+
 
 class SettingsReaderSchemaReportTests(unittest.TestCase):
     def test_a_missing_optional_table_is_reported_and_reads_as_unused(self):

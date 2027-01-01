@@ -396,6 +396,11 @@ class TakeoffReassignEdgeTests(unittest.TestCase):
         )
         self.assertIsNone(
             common_reassign_geometry_type(
+                [_tk("1", "weird"), _tk("2", "l1")], conditions
+            )
+        )
+        self.assertIsNone(
+            common_reassign_geometry_type(
                 [_tk("1", "l1"), _tk("2", "gone")], conditions
             )
         )

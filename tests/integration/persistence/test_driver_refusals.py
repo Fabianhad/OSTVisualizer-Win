@@ -1,9 +1,11 @@
 import ast
 import contextlib
 import inspect
+import itertools
 import logging
 import traceback
 import unittest
+from functools import partial
 from types import SimpleNamespace
 from unittest import mock
 
@@ -75,6 +77,13 @@ _UNCERTAIN = (
     "continue."
 )
 _UNCERTAIN_WITHOUT_HISTORY = _UNCERTAIN.replace(" The Undo history was cleared.", "")
+_UNCERTAIN_EVERYWHERE = _UNCERTAIN.replace(
+    "cleared", "cleared here and in other windows"
+)
+_UNCERTAIN_ELSEWHERE = _UNCERTAIN.replace("cleared", "cleared in other windows")
+_NOT_READ_AGAIN = (
+    " The data could not be read again, so what is shown may be out of date."
+)
 _IMPORTED_BID = (
     '<XML_ROOT><Bid UID="757" JobName="Imported"><BidPages>'
     '<BidPage UID="138791" BidUID="757" Name="Sheet" Sequence="1"/>'
@@ -677,9 +686,7 @@ class UncertainSaveOfOtherChangesTests(unittest.TestCase):
             data.get_cdn_types().values(),
         )
 
-    def assert_each_is_told_and_reloaded(
-        self, kinds, *, stored, message=_UNCERTAIN, keeps_the_history=False
-    ):
+    def assert_each_is_told_and_reloaded(self, kinds, *, stored, message=_UNCERTAIN):
         if self.skip_body:
             return
         self.open_two_bids()
@@ -716,7 +723,7 @@ class UncertainSaveOfOtherChangesTests(unittest.TestCase):
                         held = self.in_the_file(ui)
                         self.assertEqual(held != before, stored)
                         self.assertEqual(self.in_the_window(ui), held)
-                        self.assertIs(undo.can_undo(), keeps_the_history)
+                        self.assertIs(undo.can_undo(), False)
 
     def pages_and_layers(self, _win, ui, _told):
         page = self.a_pages[0]
@@ -1067,24 +1074,27 @@ class UncertainSaveOfOtherChangesTests(unittest.TestCase):
         self.assert_each_is_told_and_reloaded(
             self.annotation_window_changes,
             stored=True,
-            message=_UNCERTAIN_WITHOUT_HISTORY,
-            keeps_the_history=True,
+            message=_UNCERTAIN_ELSEWHERE,
         )
 
     def test_annotation_window_changes_that_were_not_stored(self):
         self.assert_each_is_told_and_reloaded(
             self.annotation_window_changes,
             stored=False,
-            message=_UNCERTAIN_WITHOUT_HISTORY,
-            keeps_the_history=True,
+            message=_UNCERTAIN_ELSEWHERE,
         )
 
 
-_RAISING = {"_execute_database_mutation", "_execute_boolean_resource_mutation"}
+_RAISING = {
+    "_execute_database_mutation",
+    "_execute_boolean_resource_mutation",
+    "_execute_resource_mutation",
+}
 # These raise what the driver reported; the dialog, handler or queue that calls
 # them shows its own message for it.
 _TOLD_BY_THE_CALLER = """
-_execute_boolean_edit _execute_boolean_resource_mutation _execute_setting_attempt
+_execute_boolean_edit _execute_boolean_resource_mutation
+_execute_resource_mutation _execute_setting_attempt
 _finish_batch_layer_delete _queue_plan_geometry _queue_plan_items_delete
 _queue_project_write _write_bid_job_status _write_cover_sheet _write_new_bid
 _write_new_project delete_bids delete_conditions_result delete_layer
@@ -1298,6 +1308,156 @@ class UncertainSaveOfImportsAndTheLayersWindowTests(unittest.TestCase):
             win.menu_controller.new_folder_in(self.path)
 
 
+class UncertainSaveWithOtherWindowsTests(unittest.TestCase):
+    """An uncertain save in any window clears the Undo list of every window that can
+    hold a step of it, and one message says so."""
+
+    base = UncertainSaveOfOtherChangesTests
+    window, setUp, pump = base.window, base.setUp, base.pump
+    open_two_bids, start, select = base.open_two_bids, base.start, base.select
+    seed, told_in, failing_commit = base.seed, base.told_in, base.failing_commit
+
+    @contextlib.contextmanager
+    def windows(self):
+        self.open_two_bids()
+        self.told = []
+        self.commits = 0
+        with self.window(self.a_uid) as (win, _controller):
+            ui = self.start(win)
+            self.select(ui, "A")
+            self.seed(ui)
+            toggle = DetachedViewNavigationSource.WINDOW_TOGGLE
+            win.set_annotation_window_visible(visible=True, navigation_source=toggle)
+            win.set_view_window_visible(visible=True, navigation_source=toggle)
+            self.pump()
+            self.managers = (win._annotation_view_manager, win._view_window_manager)
+            for manager in self.managers:
+                manager.get_window()._show_unsaved_change = self.told.append
+            with self.told_in(self.told):
+                yield win, ui
+
+    def histories(self, win):
+        return (
+            win._undo_service,
+            *(manager._window_undo_service for manager in self.managers),
+        )
+
+    def add_steps(self, win, filled=(True, True, True)):
+        for history, wanted in zip(self.histories(win), filled, strict=True):
+            history.clear()
+            if wanted:
+                history.push_local(lambda: True, lambda: True)
+        self.assertEqual(self.steps(win), filled)
+        self.told.clear()
+
+    def steps(self, win):
+        return tuple(history.can_undo() for history in self.histories(win))
+
+    def place_in_the_main_window(self, win, ui):
+        win._plan_view_handler.on_takeoff_created(
+            self.slab, list(_NEW), ui.plan_view.current_page_uid
+        )
+
+    def place_in(self, manager):
+        manager.get_window()._on_annotation_created(
+            "rect", [1.0, 1.0, 5.0, 5.0], self.a_pages[0]
+        )
+
+    def edits(self, win, ui):
+        return (
+            lambda: self.place_in_the_main_window(win, ui),
+            partial(self.place_in, self.managers[0]),
+        )
+
+    def test_every_window_loses_its_steps_and_one_message_says_so(self):
+        if self.skip_body:
+            return
+        with self.windows() as (win, ui):
+            for edited, act in enumerate(self.edits(win, ui)):
+                for filled in itertools.product((True, False), repeat=3):
+                    here = filled[edited]
+                    elsewhere = any(
+                        value for at, value in enumerate(filled) if at != edited
+                    )
+                    message = {
+                        (True, True): _UNCERTAIN_EVERYWHERE,
+                        (True, False): _UNCERTAIN,
+                        (False, True): _UNCERTAIN_ELSEWHERE,
+                        (False, False): _UNCERTAIN_WITHOUT_HISTORY,
+                    }[here, elsewhere]
+                    with self.subTest(edited=edited, filled=filled):
+                        self.add_steps(win, filled)
+                        with self.failing_commit(stored=True):
+                            act()
+                            self.pump(5)
+                        self.assertEqual(self.told, [message])
+                        self.assertEqual(self.steps(win), (False, False, False))
+
+    def test_windows_that_show_another_bid_lose_their_steps_too(self):
+        if self.skip_body:
+            return
+        with self.windows() as (win, ui):
+            self.select(ui, "B")
+            self.assertEqual(
+                [manager.get_active_view().bid_ref for manager in self.managers],
+                [self.refs["A"]] * 2,
+            )
+            self.add_steps(win)
+            with self.failing_commit(stored=True):
+                win.menu_controller.new_folder_in(self.path)
+                self.pump(5)
+            self.assertEqual(self.told, [_UNCERTAIN_EVERYWHERE])
+            self.assertEqual(self.steps(win), (False, False, False))
+
+    def test_a_main_window_with_another_database_keeps_its_steps(self):
+        if self.skip_body:
+            return
+        with self.windows() as (win, _ui):
+            win._undo_service.set_active_bid(BidRef("other.mdb", "1"))
+            self.add_steps(win)
+            with self.failing_commit(stored=True):
+                self.place_in(self.managers[0])
+                self.pump(5)
+            self.assertEqual(self.told, [_UNCERTAIN_EVERYWHERE])
+            self.assertEqual(self.steps(win), (True, False, False))
+
+    def test_a_closed_window_is_not_named(self):
+        if self.skip_body:
+            return
+        with self.windows() as (win, ui):
+            self.add_steps(win)
+            for manager in self.managers:
+                manager.close_view()
+            self.pump()
+            self.told.clear()
+            with self.failing_commit(stored=True):
+                self.place_in_the_main_window(win, ui)
+                self.pump(5)
+            self.assertEqual(self.told, [_UNCERTAIN])
+
+    def test_data_that_cannot_be_read_again_are_named_in_the_same_message(self):
+        if self.skip_body:
+            return
+        with self.windows() as (win, ui):
+            for act in self.edits(win, ui):
+                with self.subTest(act=act):
+                    self.add_steps(win)
+                    with (
+                        self.failing_commit(stored=False),
+                        mock.patch.object(
+                            ui._project_write_service,
+                            "_reload_database",
+                            return_value=False,
+                        ) as reload,
+                    ):
+                        act()
+                        self.pump(5)
+                    reload.assert_called_once_with(self.path)
+                    self.assertEqual(
+                        self.told, [_UNCERTAIN_EVERYWHERE + _NOT_READ_AGAIN]
+                    )
+
+
 class FailedCommitTests(unittest.TestCase):
     """Only a write that ended before its commit is known not to be stored."""
 
@@ -1311,7 +1471,12 @@ class FailedCommitTests(unittest.TestCase):
         self.writer = DatabaseProjectWriter(
             manager, DatabaseDescriptorRegistry(), object(), object()
         )
-        request = SimpleNamespace(database_id="made.mdb", operation_id="1")
+        request = SimpleNamespace(
+            database_id="made.mdb",
+            operation_id="1",
+            known_entries=(),
+            listed_in=None,
+        )
         with self.assertRaises(Exception) as raised:
             self.writer.execute(request, operation)
         connection.rollback.assert_called_once_with()

@@ -153,6 +153,8 @@ class ConditionDuplicateTransactionTests(unittest.TestCase):
         self.service._project_data = SimpleNamespace(
             get_current_bid_ref=lambda: BidRef("database", "7"),
             get_all_takeoffs=self.takeoffs,
+            find_listed_name=lambda *_args, **_kwargs: None,
+            find_listed_file=lambda _path: None,
         )
         self.service._duplicate_conditions = DuplicateConditionsUseCase(self.writer)
         self.service._save_takeoffs_condition = SaveTakeoffsConditionUseCase(

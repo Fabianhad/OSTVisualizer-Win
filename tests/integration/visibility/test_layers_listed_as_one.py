@@ -1,15 +1,31 @@
 import os
+import sqlite3
 import unittest
+import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    DatabaseMutationResult,
+    MutationOutcomeStatus,
+    QueuedMutationResult,
+)
 from ost_visualizer.application.dtos.export_dto import ExportRequestDto
 from ost_visualizer.application.interfaces.i_exporter import IExportStrategy
 from ost_visualizer.application.services.export_service import ExportService
 from ost_visualizer.application.services.page_visualization_metadata_service import (
     PageVisualizationMetadataService,
+)
+from ost_visualizer.application.services.project_write_service import (
+    ProjectWriteService,
+)
+from ost_visualizer.application.use_cases.project.update_all_layers_show_use_case import (
+    UpdateAllLayersShowUseCase,
+)
+from ost_visualizer.application.use_cases.project.update_layer_show_use_case import (
+    UpdateLayerShowUseCase,
 )
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.entities.condition import Condition
@@ -21,7 +37,11 @@ from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
+from ost_visualizer.presentation.managers.deferred_persistence_manager import (
+    DeferredPersistenceManager,
+)
 from tests.domain.services.test_project_data_service import _real_service
+from tests.helpers.mdb.operations import _SqliteMdbOps
 from tests.presentation.coordinators.test_ui_event_coordinator import (
     _sp3a5i_INTERNAL,
     _sp3a5i_stub_all,
@@ -322,8 +342,8 @@ class LayersListedAsOneExportTests(LayersListedAsOneTestCase):
                 )
 
 
-class LayersListedAsOneCheckboxTests(LayersListedAsOneTestCase):
-    def click(self, show, **layers):
+class LayersListedAsOneCheckboxTestCase(LayersListedAsOneTestCase):
+    def coordinate(self, **layers):
         self.open(**layers)
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator.log = []
@@ -347,6 +367,12 @@ class LayersListedAsOneCheckboxTests(LayersListedAsOneTestCase):
                 if name != "_apply_layer_visibility_to_current_plan_view"
             ),
         )
+        return coordinator
+
+
+class LayersListedAsOneCheckboxTests(LayersListedAsOneCheckboxTestCase):
+    def click(self, show, **layers):
+        coordinator = self.coordinate(**layers)
         self.assertTrue(coordinator.update_layer_visibility_deferred(LISTED, show))
         return coordinator
 
@@ -393,12 +419,121 @@ class LayersListedAsOneCheckboxTests(LayersListedAsOneTestCase):
             "_request_or_defer_mesh_refresh", [entry[0] for entry in coordinator.log]
         )
 
-    def test_only_the_listed_layer_is_stored(self):
+    def test_the_save_names_only_the_listed_layer(self):
         coordinator = self.click(False, listed=True, unlisted=True)
         ((args, _options),) = (
             coordinator._deferred_persistence.schedule_layer_show.call_args_list
         )
         self.assertEqual(args, ("a.mdb", LISTED, False))
+
+
+class LayersListedAsOneStorageTests(LayersListedAsOneCheckboxTestCase):
+    """A change of the listed layer is stored for the unlisted one too."""
+
+    def coordinate_with_a_database(self, shared, shown):
+        coordinator = self.coordinate(listed=shown, unlisted=shown)
+        self.connection = sqlite3.connect(":memory:")
+        self.addCleanup(self.connection.close)
+        self.connection.execute("CREATE TABLE Bids (UID INTEGER)")
+        self.connection.executemany("INSERT INTO Bids VALUES (?)", [(7,), (8,)])
+        self.connection.execute(
+            "CREATE TABLE BidLayers (UID INTEGER, BidUID INTEGER, Name TEXT, "
+            "Show INTEGER, Sequence INTEGER, IsTemplate INTEGER, IsLocked INTEGER)"
+        )
+        self.connection.executemany(
+            "INSERT INTO BidLayers VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                *(
+                    (int(layer.uid), 7, layer.name, -layer.show, layer.sequence, 0, 0)
+                    for layer in _stored_layers(shown, shown)
+                ),
+                (40, 8, "Walls", -shown, 1, 0, 0),
+                (41, None, "Walls", -shown, 1, -1, -1),
+            ],
+        )
+        writer = _SqliteMdbOps(self.connection)
+        service = ProjectWriteService.__new__(ProjectWriteService)
+        service._project_data = self.data
+        service.is_expected_deferred_write_blocked = lambda *_args: False
+        service._bid_write_guard = Mock(
+            blocks_active_locked_bid_write=Mock(return_value=False)
+        )
+        service._stored_setting_readers = {}
+        service._update_layer_show = UpdateLayerShowUseCase(writer)
+        service._update_all_layers_show = UpdateAllLayersShowUseCase(writer)
+        service._sql_collaboration_provider = lambda: SimpleNamespace(
+            uses_sql_collaboration=lambda _database: shared,
+            queue_request=self.queue_request,
+        )
+        service._execute_database_mutation = self.execute
+        coordinator._project_write_service = service
+        coordinator._deferred_persistence = DeferredPersistenceManager(service, None)
+        self.addCleanup(coordinator._deferred_persistence.deleteLater)
+        return coordinator
+
+    @staticmethod
+    def queue_request(request, execute, callback):
+        result = execute()
+        callback(
+            QueuedMutationResult(
+                database_id=request.database_id,
+                runtime_generation=1,
+                operation_id=request.operation_id,
+                outcome_status=result.outcome_status,
+                authoritative_result=result.authoritative_result,
+            )
+        )
+        return 1
+
+    @staticmethod
+    def execute(_database, _resources, save, **_options):
+        return DatabaseMutationResult(
+            operation_id=str(uuid.uuid4()),
+            value=save(Mock()),
+            outcome_status=MutationOutcomeStatus.COMMITTED,
+            commit_attempted=True,
+        )
+
+    def stored(self):
+        return {
+            str(uid)
+            for (uid,) in self.connection.execute(
+                "SELECT UID FROM BidLayers WHERE Show <> 0"
+            )
+        }
+
+    def test_the_checkbox_stores_both(self):
+        for shared in (False, True):
+            for show in (False, True):
+                with self.subTest(shared=shared, show=show):
+                    coordinator = self.coordinate_with_a_database(shared, not show)
+                    before = self.stored()
+                    self.assertTrue(
+                        coordinator.update_layer_visibility_deferred(LISTED, show)
+                    )
+                    self.assertTrue(coordinator._deferred_persistence.flush())
+                    self.assertEqual(before ^ self.stored(), {LISTED, UNLISTED})
+
+    def test_hide_all_and_show_all_store_both(self):
+        for shared in (False, True):
+            for show in (False, True):
+                with self.subTest(shared=shared, show=show):
+                    coordinator = self.coordinate_with_a_database(shared, not show)
+                    coordinator._project_read_service = Mock(
+                        read_bid_layers=lambda *_bid: self.data.get_bid_layer_snapshot()
+                    )
+                    self.assertTrue(
+                        coordinator.update_all_layers_visibility_deferred(show)
+                    )
+                    self.assertTrue(coordinator._deferred_persistence.flush())
+                    pairs = {LISTED, UNLISTED, IMAGE, UNLISTED_IMAGE}
+                    self.assertEqual(
+                        self.stored() & {*pairs, OTHER},
+                        {*pairs, OTHER} if show else set(),
+                    )
+                    self.assertEqual(
+                        self.stored() & {"40", "41"}, set() if show else {"40", "41"}
+                    )
 
 
 if __name__ == "__main__":

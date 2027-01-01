@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from PySide6 import QtWidgets
-from shiboken6 import delete
+from shiboken6 import delete, isValid
 
 from ost_visualizer.application.interfaces.i_window_icon_provider import (
     IWindowIconProvider,
@@ -34,7 +34,9 @@ from ost_visualizer.presentation.texts import (
     EMPLOYEES_DIALOG_TITLE_EMPLOYEES,
     MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
 )
-from ost_visualizer.presentation.utils.qt_lifecycle import delete_later_if_valid
+from ost_visualizer.shared.texts import (
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+)
 from tests.presentation.dialogs.dialog_layout_support import (
     assert_every_control_has_its_own_place,
 )
@@ -43,6 +45,10 @@ from tests.presentation.dialogs.master_data_support import (
     MasterEmployeesDialog as _master_data_support_MasterEmployeesDialog,
     _app as _master_data_support__app,
 )
+
+
+def _uncertain_save(*_args) -> None:
+    raise RuntimeError(UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE)
 
 
 def _destroyed_employee_detail() -> AssertionError:
@@ -1060,16 +1066,16 @@ class _EmployeesDialogTests(unittest.TestCase):
             _employee(3, "Cy", home_phone="31", mobile_phone="32"),
         ]
 
-    def _dialog(self, *, employees=None, sources=None, **options):
+    def _dialog(self, *, employees=None, sources=None, shown=True, **options):
         dialog = _master_data_support_MasterEmployeesDialog(
             _master_data_support_FakeIconProvider(),
             employees=self.employees if employees is None else employees,
             sources=EmployeesDialogSources(**(sources or {})),
             **options,
         )
-        self.addCleanup(delete_later_if_valid, dialog)
+        self.addCleanup(lambda: isValid(dialog) and delete(dialog))
         self.addCleanup(dialog.cleanup)
-        dialog.show()
+        dialog.setVisible(shown)
         return dialog
 
     def _click(self, button):
@@ -1442,6 +1448,17 @@ class EmployeesDetailWindowTests(_EmployeesDialogTests):
                 self.warning.assert_not_called()
 
 
+def _add_new_employee(detail) -> int:
+    for edit in (
+        detail.edit_first_name,
+        detail.edit_last_name,
+        detail.edit_employee_no,
+    ):
+        edit.setText("Miller")
+    detail.btn_ok.click()
+    return detail.result()
+
+
 class EmployeesUnsavedChangesTests(_EmployeesDialogTests):
     CLOSES = (
         ("esc", lambda dialog: QTest.keyClick(dialog, QtCore.Qt.Key.Key_Escape)),
@@ -1544,6 +1561,78 @@ class EmployeesUnsavedChangesTests(_EmployeesDialogTests):
                 close(dialog)
                 self.assertFalse(dialog.isVisible())
         self.question.assert_not_called()
+
+    def test_an_uncertain_save_closes_the_window_after_one_message(self):
+        self.question.return_value = True
+
+        def add(dialog):
+            with patch(f"{_MODULE}.EmployeeDetailDialog.exec", _add_new_employee):
+                self._click(dialog.btn_new)
+
+        def delete_first(dialog):
+            self._select(dialog, 0)
+            with patch(
+                f"{_MODULE}.confirm_multi_delete", return_value=[("x", "emp-1")]
+            ):
+                self._click(dialog.btn_delete)
+
+        def rename_and_x(dialog):
+            self._in_detail(dialog, 1, "Bea")
+            dialog.close()
+
+        for menu_mode in (True, False):
+            for name, act in (
+                ("new", add),
+                ("delete", delete_first),
+                ("ok", lambda dialog: dialog.accept()),
+                *([("x", rename_and_x)] if menu_mode else []),
+            ):
+                with self.subTest(menu_mode=menu_mode, act=name):
+                    self.warning.reset_mock()
+                    save = Mock(side_effect=_uncertain_save)
+                    dialog = self._dialog(
+                        menu_mode=menu_mode, sources={"save_fn": save}
+                    )
+                    act(dialog)
+                    self.warning.assert_called_once()
+                    self.assertEqual(
+                        self.warning.call_args.args[:3],
+                        (
+                            dialog,
+                            EMPLOYEES_DIALOG_TITLE_EMPLOYEES,
+                            UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+                        ),
+                    )
+                    self.assertFalse(dialog.isVisible())
+                    self.assertEqual(
+                        dialog.result(), QtWidgets.QDialog.DialogCode.Rejected
+                    )
+                    save.assert_called_once()
+
+    def test_a_typed_name_with_an_uncertain_save_never_shows_the_list(self):
+        for save, shows in (
+            (_uncertain_save, []),
+            (Mock(side_effect=OSError("driver text")), [True]),
+        ):
+            with self.subTest(shows=shows):
+                self.warning.reset_mock()
+                with patch(f"{_MODULE}.EmployeeDetailDialog.exec", _add_new_employee):
+                    dialog = self._dialog(
+                        shown=False,
+                        initial_first_name="Miller",
+                        sources={"save_fn": save},
+                    )
+                seen = []
+
+                def close(dialog=dialog, seen=seen):
+                    if dialog.isVisible():
+                        seen.append(True)
+                        dialog.reject()
+
+                QtCore.QTimer.singleShot(0, dialog, close)
+                self.assertEqual(dialog.exec(), QtWidgets.QDialog.DialogCode.Rejected)
+                self.assertEqual(seen, shows)
+                self.warning.assert_called_once()
 
     def test_a_refused_save_keeps_the_window_and_the_typed_name(self):
         self.question.return_value = True

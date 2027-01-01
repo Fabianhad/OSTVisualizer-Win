@@ -16,12 +16,19 @@ from ...application.dtos.collaboration_dtos import (
 )
 from ...application.interfaces.i_database_mutation_executor import (
     DatabaseWriteError,
+    ReplacedEntryError,
 )
 from ...domain.entities.database_descriptor import DatabaseBackend
+from ...domain.entities.file_state import normalize_path
 from ...shared.texts import (
     WRITER_ROUTER_MESSAGE_DATABASE_WRITER_OPERATION_HAS_NO_ACTIVE,
 )
 from ..errors import sql_page_view_state_must_use, sql_selected_page_state_must_use
+from ..mdb.components.known_entries import (
+    ENTRY_TYPES,
+    require_known_entries,
+    stored_name,
+)
 from ..mdb.mdb_writer import MdbWriter
 from ..sql.writer import SqlProjectWriter
 from .bid_owned_identity import MissingBidOwnedUidError
@@ -31,6 +38,7 @@ if TYPE_CHECKING:
     import logging
     from collections.abc import Callable, Sequence
 
+    from ...application.dtos.known_entry import KnownEntry
     from ...application.interfaces.i_credential_store import ICredentialStore
     from ...application.interfaces.i_database_descriptor_registry import (
         IDatabaseDescriptorRegistry,
@@ -40,10 +48,12 @@ if TYPE_CHECKING:
         IDatabaseSessionRegistry,
     )
     from ...domain.dtos.raw_bid_data_dto import RawBidData
+    from ...domain.entities.hierarchy_data import HierarchyFileEntry
     from ..mdb.connection_manager import MdbConnectionManager
     from .schema_inspector_contract import IDatabaseSchemaInspector
 
 T = TypeVar("T")
+_OwnName = tuple[str | None, str | None]
 
 
 class DatabaseProjectWriter(SqlProjectWriter):
@@ -71,6 +81,9 @@ class DatabaseProjectWriter(SqlProjectWriter):
             "database_project_writer_access_transaction_error",
             default=None,
         )
+        self._own_names: dict[
+            str, tuple[HierarchyFileEntry | None, dict[tuple[str, str], _OwnName]]
+        ] = {}
         self._active_backend = contextvars.ContextVar(
             "database_writer_backend",
             default=None,
@@ -120,6 +133,16 @@ class DatabaseProjectWriter(SqlProjectWriter):
             )
         return backend
 
+    def _own_names_since_the_list_was_read(
+        self, request: DatabaseMutationRequest
+    ) -> dict[tuple[str, str], _OwnName]:
+        path = normalize_path(request.database_id)
+        listed_in, own_names = self._own_names.get(path, (None, {}))
+        if listed_in is not request.listed_in:
+            own_names = {}
+        self._own_names[path] = request.listed_in, own_names
+        return own_names
+
     def execute(
         self,
         request: DatabaseMutationRequest,
@@ -128,11 +151,34 @@ class DatabaseProjectWriter(SqlProjectWriter):
         with self._backend_scope(request.database_id) as backend:
             if backend == DatabaseBackend.SQL_SERVER:
                 return SqlProjectWriter.execute(self, request, operation)
+            own_names = self._own_names_since_the_list_was_read(request)
+            listed_names = {
+                (entry.resource_type, entry.uid): entry.name
+                for entry in request.known_entries
+            }
+            recorder = _AccessMutationRecorder(request.known_entries)
             commit_started = False
             try:
-                with MdbWriter._connection(self, request.database_id):
-                    value = operation(_AccessMutationRecorder())
+                with MdbWriter._connection(self, request.database_id) as connection:
+                    require_known_entries(
+                        connection,
+                        request.known_entries,
+                        {
+                            key: name
+                            for key, (listed, name) in own_names.items()
+                            if listed_names.get(key) == listed
+                        },
+                    )
+                    value = operation(recorder)
+                    written_names = recorder.read_names(connection)
                     commit_started = self._access_transaction_error.get() is None
+                own_names.update(
+                    (key, (listed_names.get(key), name))
+                    for key, name in written_names.items()
+                )
+            except ReplacedEntryError:
+                self._conn_manager.discard_database(request.database_id)
+                raise
             except MissingBidOwnedUidError as exc:
                 self.logger.exception(
                     "MDB mutation rejected an invalid owner: database=%s operation=%s",
@@ -409,6 +455,20 @@ class DatabaseProjectWriter(SqlProjectWriter):
 
 
 class _AccessMutationRecorder:
+    def __init__(self, known_entries: tuple[KnownEntry, ...]) -> None:
+        # A change of part of a bid can rename it, so a named bid is read again too.
+        self._written_entries = {
+            (entry.resource_type, entry.uid): None
+            for entry in known_entries
+            if entry.name is not None
+        }
+
+    def read_names(self, connection) -> dict[tuple[str, str], str | None]:
+        if not self._written_entries:
+            return {}
+        cursor = connection.cursor()
+        return {key: stored_name(cursor, *key) for key in self._written_entries}
+
     def record(
         self,
         resource: ResourceRef,
@@ -417,4 +477,7 @@ class _AccessMutationRecorder:
         changed_fields: tuple[str, ...] = (),
         payload: str = "",
     ) -> None:
-        del resource, operation, changed_fields, payload
+        del operation, changed_fields, payload
+        if resource.resource_type in ENTRY_TYPES:
+            key = resource.resource_type, resource.resource_id
+            self._written_entries[key] = None

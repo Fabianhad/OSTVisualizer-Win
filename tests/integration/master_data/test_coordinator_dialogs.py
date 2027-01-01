@@ -15,6 +15,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationResult,
 )
+from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.project_write_service import (
     BatchWriteResult,
     WriteReloadResult,
@@ -569,7 +570,7 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
                 observed["show_all"] = (db_path, show)
                 return True
 
-            def update_default_layer_name(self, db_path, layer_uid, name):
+            def update_default_layer_name(self, db_path, layer_uid, name, shown):
                 observed["name"] = (db_path, layer_uid, name)
                 return True
 
@@ -706,6 +707,51 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
         # no success.
         self.assertEqual(observed["denied_results"][1:], (False,) * 4)
         self.assertIsNone(observed["denied_results"][0])
+
+    def test_the_job_status_menu_window_follows_another_users_changes(self):
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                stored = [JobStatus("1", "Open"), JobStatus("2", "Won")]
+                coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+                coordinator.main_window = QtWidgets.QWidget()
+                self.addCleanup(coordinator.main_window.deleteLater)
+                coordinator._workspace_state_model = make_workspace_state_model()
+                coordinator._icon_provider = _master_data_support_FakeIconProvider()
+                coordinator.event_bus = EventBus()
+                coordinator._editable_master_data_file_path = lambda: "db"
+                coordinator._project_write_service = SimpleNamespace(
+                    uses_sql_collaboration_mutations=lambda _path, sql=sql: sql
+                )
+                coordinator._project_read_service = SimpleNamespace(
+                    get_job_statuses=lambda _path, stored=stored: list(stored)
+                )
+                coordinator.project_data = SimpleNamespace(
+                    get_job_status_snapshot=lambda _path, stored=stored: list(stored)
+                )
+                opened = []
+                coordinator._exec_with_collaboration_lease = (
+                    lambda build, *_args, opened=opened, **_kwargs: opened.append(
+                        build()
+                    )
+                )
+                coordinator.open_job_statuses_dialog()
+                (dialog,) = opened
+                self.addCleanup(dialog.cleanup)
+                stored[:] = [JobStatus("2", "Won it"), JobStatus("3", "Lost")]
+                shown = []
+                for database_id in ("other", "db"):
+                    coordinator.event_bus.publish(
+                        AppEvents.REMOTE_MASTER_DATA_CHANGED,
+                        database_id=database_id,
+                        families=["job_statuses"],
+                    )
+                    shown.append(
+                        [
+                            dialog.tree.topLevelItem(row).text(1)
+                            for row in range(dialog.tree.topLevelItemCount())
+                        ]
+                    )
+                self.assertEqual(shown, [["Open", "Won"], ["Won it", "Lost"]])
 
     def test_access_master_data_menus_do_not_install_sql_save_callbacks(self):
         dialogs = []

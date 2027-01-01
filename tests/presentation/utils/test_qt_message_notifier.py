@@ -9,6 +9,7 @@ from PySide6 import QtCore, QtWidgets
 from shiboken6 import delete, isValid
 
 from ost_visualizer.presentation.utils.qt_message_notifier import QtMessageNotifier
+from tests.helpers.qt_leaks import flush_deferred_deletes
 from tests.presentation.utils.dialog_lifecycle_support import (
     _app as _dialog_lifecycle_support__app,
 )
@@ -105,7 +106,7 @@ class DialogLifecycleTests(unittest.TestCase):
             self.assertEqual(notifier._queue, [])
         finally:
             notifier.cleanup()
-            parent.deleteLater()
+            delete(parent)
 
     def test_messages_wait_for_hidden_parent_without_showing_dialog(self):
         _dialog_lifecycle_support__app()
@@ -156,6 +157,7 @@ class MessageNotifierDialogTests(unittest.TestCase):
 
     def _notifier(self, **kwargs):
         notifier = QtMessageNotifier(**kwargs)
+        self.addCleanup(flush_deferred_deletes)
         self.addCleanup(notifier.cleanup)
         return notifier
 

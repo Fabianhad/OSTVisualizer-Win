@@ -173,6 +173,7 @@ from ost_visualizer.presentation.services.bid_clipboard_service import (
 from ost_visualizer.presentation.services.mcp_context_bridge import (
     McpContextBridge as _A3McpContextBridge,
 )
+from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
 from ost_visualizer.presentation.texts import (
     ACTION_ALIGN_OVERLAY_IMAGE_LABEL,
     ACTION_MOVE_OVERLAY_IMAGE_LABEL,
@@ -4431,7 +4432,9 @@ class MainWindowStartupImportTests(unittest.TestCase):
         calls = []
 
         def recorder(level):
-            return lambda parent, title, details: calls.append((level, title, details))
+            return lambda parent, title, details, **_log: calls.append(
+                (level, title, details)
+            )
 
         with (
             patch.object(main_window_module, "show_info", recorder("info")),
@@ -6166,7 +6169,8 @@ class MainWindowA3ImportProgressDialogTests(unittest.TestCase):
             ) as captured,
         ):
             result = MainWindow._import_project_files_with_progress(window, args)
-        self.assertIn("worker boom", captured.output[0])
+        self.assertIn("worker raised: ", captured.output[0])
+        self.assertNotIn("worker boom", captured.output[0])
         self.assertEqual([item.success for item in result.results], [False])
         with self.assertNoLogs(
             "ost_visualizer.presentation.main_window", level="ERROR"
@@ -6197,11 +6201,13 @@ class MainWindowA3ImportProgressDialogTests(unittest.TestCase):
         plain = UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
         unknown = MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN
         refused = MutationOutcomeStatus.REJECTED
-        for status, history, shown_file, message, clears in (
-            (unknown, True, "target.mdb", cleared, 1),
-            (unknown, False, "target.mdb", plain, 1),
-            (unknown, True, "other.mdb", plain, 0),
-            (refused, True, "target.mdb", "damaged", 0),
+        elsewhere = cleared.replace("cleared", "cleared in other windows")
+        for status, history, second, shown_file, message, kept in (
+            (unknown, True, False, "target.mdb", cleared, False),
+            (unknown, False, False, "target.mdb", plain, False),
+            (unknown, True, False, "other.mdb", plain, True),
+            (unknown, True, True, "other.mdb", elsewhere, True),
+            (refused, True, False, "target.mdb", "damaged", True),
         ):
             with self.subTest(status=status, history=history, shown_file=shown_file):
                 batch = import_args_use_case.ProjectFileImportBatchResult(
@@ -6223,14 +6229,13 @@ class MainWindowA3ImportProgressDialogTests(unittest.TestCase):
                 window._startup_load_complete = window._main_window_ready = True
                 reload = Mock(side_effect=lambda result: result)
                 window._import_project_files_from_args.refresh_import_result = reload
-                window._project_data_service = SimpleNamespace(
-                    get_current_bid_ref=lambda path=shown_file: BidRef(path, "1")
-                )
-                undo = window._undo_service = Mock(
-                    can_undo=Mock(return_value=history),
-                    can_redo=Mock(return_value=False),
-                    undo_waits_for_save=Mock(return_value=False),
-                )
+                undo = window._undo_service = UndoRedoService()
+                second_undo = UndoRedoService()
+                second_undo.join_main_window(undo)
+                for service, filled in ((undo, history), (second_undo, second)):
+                    service.set_active_bid(BidRef(shown_file, "1"))
+                    if filled:
+                        service.push_local(lambda: True, lambda: True)
                 window._select_project_file_import_result = lambda _result: None
                 shown = []
                 window._show_project_file_import_result = shown.append
@@ -6245,7 +6250,8 @@ class MainWindowA3ImportProgressDialogTests(unittest.TestCase):
                 self.assertEqual(
                     [item.message for item in shown[0].results], [message, "imported"]
                 )
-                self.assertEqual(undo.clear.call_count, clears)
+                self.assertIs(undo.can_undo(), kept)
+                self.assertIs(second_undo.can_undo(), False)
 
     def test_an_uncertain_import_clears_the_history_also_when_a_view_raises(self):
         batch = import_args_use_case.ProjectFileImportBatchResult(
@@ -6264,13 +6270,21 @@ class MainWindowA3ImportProgressDialogTests(unittest.TestCase):
         window._import_project_files_from_args.refresh_import_result = Mock(
             side_effect=RuntimeError("a view")
         )
-        window._project_data_service = SimpleNamespace(
-            get_current_bid_ref=lambda: BidRef("target.mdb", "1")
-        )
-        window._undo_service = Mock()
-        with self.assertLogs(main_window_module.logger, "ERROR"):
+        window._undo_service = UndoRedoService()
+        window._undo_service.set_active_bid(BidRef("target.mdb", "1"))
+        window._undo_service.push_local(lambda: True, lambda: True)
+        with self.assertLogs(main_window_module.logger, "ERROR") as logs:
             result = MainWindow._refreshed_project_file_import_result(window, batch)
-        window._undo_service.clear.assert_called_once_with()
+        self.assertEqual(
+            logs.output,
+            [
+                (
+                    f"ERROR:{main_window_module.__name__}:Error refreshing after "
+                    "project file import: RuntimeError"
+                )
+            ],
+        )
+        self.assertIs(window._undo_service.can_undo(), False)
         self.assertEqual(
             [item.message for item in result.results],
             [UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED],
@@ -6282,8 +6296,17 @@ class MainWindowA3ImportProgressDialogTests(unittest.TestCase):
                 msg = "cleanup failed"
                 raise RuntimeError(msg)
 
-        with self.assertLogs(main_window_module.logger, "ERROR"):
+        with self.assertLogs(main_window_module.logger, "ERROR") as logs:
             self._run(self._window([]), self._args("one.ost"), BrokenCleanup)
+        self.assertEqual(
+            logs.output,
+            [
+                (
+                    f"ERROR:{main_window_module.__name__}:Failed to clean up the import "
+                    "progress window: RuntimeError"
+                )
+            ],
+        )
 
     def test_a_dialog_that_raises_while_running_is_still_released(self):
         window = self._window([])
@@ -6369,7 +6392,7 @@ class MainWindowA3ImportCompletionTests(unittest.TestCase):
             patch.object(
                 main_window_module,
                 name,
-                lambda parent, title, details, level=level: calls.append(
+                lambda parent, title, details, level=level, **_log: calls.append(
                     (level, title, details)
                 ),
             )
@@ -6397,6 +6420,47 @@ class MainWindowA3ImportCompletionTests(unittest.TestCase):
             calls,
             [("critical", MAIN_WINDOW_TITLE_IMPORT_ERROR, "bad.txt: Unsupported.")],
         )
+
+    def test_the_log_of_a_failed_file_has_its_path_and_state_but_not_the_shown_text(
+        self,
+    ):
+        customer_text = "Customer Smith offer 4711"
+        item = import_args_use_case.ProjectFileImportResult
+        ok = item(source_path="C:/i/ok.ost", success=True, message="Imported.")
+        bad = item(source_path="C:/i/bad.ost", success=False, message=customer_text)
+        refused = item(
+            source_path="C:/i/shared.osp",
+            success=False,
+            message=customer_text,
+            outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+        )
+        rejected = _A3Rejected(value="bad.txt", reason="Unsupported.")
+        for results, unread, box, expected in (
+            ([bad], [], "critical", "C:/i/bad.ost: failed"),
+            ([refused], [], "critical", "C:/i/shared.osp: failed_before_commit"),
+            (
+                [ok, bad],
+                [rejected],
+                "warning",
+                "C:/i/ok.ost: imported; C:/i/bad.ost: failed; bad.txt: Unsupported.",
+            ),
+        ):
+            with (
+                self.subTest(expected),
+                patch.object(QtWidgets.QMessageBox, box) as shown,
+                self.assertLogs(main_window_module.logger, "DEBUG") as logs,
+            ):
+                MainWindow._show_project_file_import_result(
+                    _startup_import__startup_import_window(),
+                    self._result(
+                        results=results, rejected=unread, target_db_path="t.mdb"
+                    ),
+                )
+                self.assertIn(customer_text, shown.call_args.args[2])
+                self.assertEqual(
+                    [record.getMessage() for record in logs.records],
+                    [f"Project file import: {expected}"],
+                )
 
     def test_a_committed_import_whose_projection_failed_is_a_warning_not_a_success(
         self,
@@ -9278,6 +9342,8 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
         self.assertIs(toolbar._bid_layers_sidebar, window._bid_layers_sidebar)
         self.assertIs(ui_event._sidebar.bid_layers_sidebar, window._bid_layers_sidebar)
         self.assertIs(ui_event._undo_service, window._undo_service)
+        for manager in (window._annotation_view_manager, window._view_window_manager):
+            self.assertIs(manager._main_undo_service, window._undo_service)
         self.assertIs(toolbar.undo_service, window._undo_service)
         self.assertIs(ui_event._status_panel, window.status_panel)
 
@@ -9919,8 +9985,9 @@ class MainWindowImportProgressRealDialogTests(unittest.TestCase):
         ):
             result, dialog = self._run(execute_imports, args)
         self.assertEqual(len(captured.records), 1)
-        self.assertIn("import boom", captured.output[0])
-        self.assertIs(captured.records[0].exc_info[1], dialog.error)
+        self.assertIsNotNone(dialog.error)
+        self.assertTrue(captured.output[0].endswith(f": {type(dialog.error).__name__}"))
+        self.assertNotIn("import boom", captured.output[0])
         self.assertEqual(
             [(item.source_path, item.success, item.message) for item in result.results],
             [
@@ -10118,7 +10185,7 @@ class MainWindowImportProgressFlowContractTests(unittest.TestCase):
         self.assertIsNone(plain.selected_project_uid)
         self.assertIs(plain.import_as_orphaned_due_to_deleted_target, False)
 
-    def test_the_worker_error_is_logged_with_its_own_traceback(self):
+    def test_the_worker_error_is_logged_with_its_type_only(self):
         error = RuntimeError("worker boom")
         window = self._window()
 
@@ -10138,9 +10205,9 @@ class MainWindowImportProgressFlowContractTests(unittest.TestCase):
         (record,) = captured.records
         self.assertEqual(
             record.getMessage(),
-            "Startup project file import worker raised: worker boom",
+            "Startup project file import worker raised: RuntimeError",
         )
-        self.assertIs(record.exc_info[1], error)
+        self.assertIsNone(record.exc_info)
 
 
 def _scope_rejected(value):
@@ -10414,7 +10481,11 @@ class MainWindowImportFlowCallArgumentTests(unittest.TestCase):
                 self.assertIn("2.ost: refused", details)
                 self.assertEqual(details.count("could not be refreshed"), 1)
                 (record,) = log.records
-                self.assertEqual(str(record.exc_info[1]), "view failed")
+                self.assertEqual(
+                    record.getMessage(),
+                    "Error refreshing after project file import: RuntimeError",
+                )
+                self.assertIsNone(record.exc_info)
                 self.assertFalse(window._project_file_import_running)
 
     def test_an_async_completion_deferred_by_shutdown_later_completes_that_result(

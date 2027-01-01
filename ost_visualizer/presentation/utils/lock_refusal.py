@@ -19,6 +19,7 @@ from ...domain.entities.overlay import overlay_units_per_sheet_inch
 from ...shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED,
 )
 from ..texts import (
     LOCK_REFUSAL_MESSAGE_THE_NEWEST_CHANGES_HAD_NOT_ARRIVED,
@@ -142,6 +143,16 @@ def is_bid_locked_refusal(result: QueuedMutationResult) -> bool:
     return result.rejection_reason == MutationRejectionReason.BID_LOCKED
 
 
+def cancellation_reason(result: QueuedMutationResult) -> str:
+    if (
+        result.outcome_status != MutationOutcomeStatus.CANCELLED_BEFORE_START
+        or result.message
+        == SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED
+    ):
+        return ""
+    return result.message
+
+
 def unsaved_change_message(result: QueuedMutationResult) -> str:
     if is_bid_locked_refusal(result):
         return locked_bid_save_message()
@@ -175,7 +186,7 @@ def report_lost_edit(
     if not message:
         return
     held = bool(lock_holder_refusal_message(result))
-    own_wording = held or is_bid_locked_refusal(result)
+    own_wording = held or is_bid_locked_refusal(result) or result.bid_damaged
     if held:
         log_lock_refusal(message, result.outcome_status.value, resources)
     else:
@@ -184,7 +195,10 @@ def report_lost_edit(
             result.operation_id,
             result.outcome_status.value,
         )
-    show(message if own_wording else wording or message)
+    if own_wording or not wording:
+        show(message)
+        return
+    show(f"{wording} {cancellation_reason(result)}".rstrip())
 
 
 def publish_lost_edit(

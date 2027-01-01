@@ -473,8 +473,6 @@ class _RecordingNotifier:
 
 
 class _WiringProvider(FakeInfrastructureProvider):
-    """Every product is a distinct, named object so argument order is observable."""
-
     def __init__(self):
         self.monitor = SimpleNamespace(
             set_ost_status_callback=lambda _callback: None,
@@ -548,8 +546,6 @@ class _WiringProvider(FakeInfrastructureProvider):
 
 
 class ServiceBuilderArgumentWiringTests(unittest.TestCase):
-    """Each service must receive each collaborator in the right position."""
-
     def setUp(self):
         self.provider = _WiringProvider()
         self.config_model = _Marker("config model")

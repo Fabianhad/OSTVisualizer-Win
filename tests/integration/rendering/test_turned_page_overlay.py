@@ -442,6 +442,58 @@ class SmallerDrawingOverlayTests(LargerDrawingOverlayTests):
     }
 
 
+class PageWithoutAStoredSizeTests(LargerDrawingOverlayTests):
+    drawing_size = _STORED_SIZE
+    overlays: ClassVar = {
+        "overlay.pdf": ((0, _NOT_FLIPPED), (90, _NOT_FLIPPED), (0, _FLIPPED_X)),
+        "overlay.tif": ((0, _NOT_FLIPPED),),
+    }
+    stored_size = (0.0, 0.0)
+
+    def page(self, *args):
+        width, height = self.stored_size
+        return dataclasses.replace(
+            super().page(*args), width_pts=width, height_pts=height
+        )
+
+    def test_the_plan_looks_like_one_stored_with_the_size_of_its_drawing(self):
+        for overlay, show_mode in itertools.product(
+            self.overlays, (_SHOW_BOTH, _SHOW_OVERLAY)
+        ):
+            with self.subTest(overlay=overlay, show_mode=show_mode):
+                shown = self.overlays[overlay][0]
+                without_a_size = self.page(*shown, show_mode, overlay)
+                pictures = []
+                for page in (without_a_size, super().page(*shown, show_mode, overlay)):
+                    view = self.view(show_mode)
+                    self.shown(view, page)
+                    pictures.append(view.viewport().grab().toImage())
+                self.assertEqual(*pictures)
+
+    def test_an_alignment_in_progress_shows_where_the_overlay_will_be(self):
+        view = self.view(_SHOW_BOTH)
+        view.set_editing_enabled(True)
+        shown = (0, _NOT_FLIPPED)
+        self.shown(view, self.page(*shown, _SHOW_BOTH))
+        self.assertTrue(view.start_overlay_alignment())
+        self.preview_loaded(view)
+        x, y = _overlay_mark_on_the_page(_MARKS[0])
+        self.assertTrue(view.add_overlay_alignment_point((x, y)))
+        self.assertTrue(view.add_overlay_alignment_point((x + 72.0, y + 36.0)))
+        moved = (_RECT[0] + 96.0, _RECT[1] + 48.0, *_RECT[2:])
+        self.assert_preview_marks(view, shown, moved, _ROTATION + _DESKEW)
+
+    def test_the_zoomed_overlay_alone_is_drawn_sharp(self):
+        view = self.view(_SHOW_OVERLAY)
+        self.shown(view, self.page(0, _NOT_FLIPPED, _SHOW_OVERLAY))
+        self.zoom_in(view)
+
+
+class PageWithoutAStoredWidthTests(PageWithoutAStoredSizeTests):
+    overlays: ClassVar = {"overlay.pdf": ((90, _NOT_FLIPPED),)}
+    stored_size = (0.0, _HEIGHT_PTS)
+
+
 class TallerScanOverlayTests(LargerDrawingOverlayTests):
     base = "base.tif"
     drawing_size = _TALLER_SIZE
@@ -551,6 +603,72 @@ class EditStartedWithTheOverlayAloneTests(_OverlayPictureHarness):
                 page.overlay_rotation + page.deskew_rotation_overlay,
             )
             self.assertLess(math.dist(aligned, mark), 6.0)
+
+    def test_a_point_of_a_scan_below_the_stored_page_aligns_the_overlay(self):
+        self.base = "base.tif"
+        below = (500.0, _HEIGHT_PTS + 60.0)
+        scan = _marked_image(_TALLER_SIZE, marks=(below,))
+        self.assertTrue(scan.save(str(self.folder / "base.tif")))
+        for show_mode in (_SHOW_ORIGINAL, _SHOW_OVERLAY, _SHOW_BOTH):
+            view = self.view(show_mode, base="base.tif")
+            view.set_editing_enabled(True)
+            view.set_overlay_placement_save_handler(lambda *_args: True)
+            size = _STORED_SIZE if show_mode == _SHOW_OVERLAY else _TALLER_SIZE
+            for shown in self.turns:
+                with self.subTest(show_mode=show_mode, shown=shown):
+                    self.shown(view, self.page(*shown, show_mode))
+                    self.assertTrue(view.start_overlay_alignment())
+                    self.preview_loaded(view)
+                    for point in (_overlay_mark_on_the_page(_MARKS[0]), below):
+                        scene = QtCore.QPointF(
+                            *_shown_with_the_page(point, *shown, size)
+                        )
+                        view._handle_overlay_align_press(
+                            view.mapFromScene(scene * view._scene_scale)
+                        )
+                    self.assertEqual(view._overlay_align_message, "")
+                    self.assertTrue(view.apply_overlay_alignment())
+                    self.settle(view)
+                    page = view._current_page
+                    aligned = _overlay_mark_on_the_page(_MARKS[0], page.overlay_rect)
+                    self.assertLess(math.dist(aligned, below), 6.0)
+
+    def test_a_scan_below_the_stored_page_can_be_scrolled_to_during_an_alignment(self):
+        self.assertTrue(_marked_image(_TALLER_SIZE).save(str(self.folder / "base.tif")))
+        self.base = "base.tif"
+        view = self.view(_SHOW_OVERLAY, base="base.tif")
+        view.set_editing_enabled(True)
+        view.set_overlay_placement_save_handler(lambda *_args: True)
+        end_of_the_scan = (500.0, _TALLER_SIZE[1])
+
+        def can_be_scrolled_to():
+            scene = QtCore.QPointF(*_shown_with_the_page(end_of_the_scan, *shown))
+            view.set_zoom_percent(300.0)
+            view.centerOn(scene * view._scene_scale)
+            return (
+                view.viewport()
+                .rect()
+                .contains(view.mapFromScene(scene * view._scene_scale))
+            )
+
+        def leave_by_applying():
+            view.add_overlay_alignment_point(_overlay_mark_on_the_page(_MARKS[0]))
+            view.add_overlay_alignment_point(_MARKS[0])
+            self.assertTrue(view.apply_overlay_alignment())
+
+        for shown, leave in itertools.product(
+            self.turns, (view.cancel_overlay_move_mode, leave_by_applying)
+        ):
+            with self.subTest(shown=shown, leave=leave.__name__):
+                self.shown(view, self.page(*shown, _SHOW_OVERLAY))
+                before = view.sceneRect()
+                self.assertFalse(can_be_scrolled_to())
+                self.assertTrue(view.start_overlay_alignment())
+                self.preview_loaded(view)
+                self.assertTrue(can_be_scrolled_to())
+                leave()
+                self.settle(view)
+                self.assertEqual(view.sceneRect(), before)
 
     def test_the_move_preview_shows_the_drawing_at_its_place(self):
         self.check_each_drawing_and_turn(self.check_move)

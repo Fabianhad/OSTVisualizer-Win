@@ -352,12 +352,16 @@ class PageLoaderMixin:
             return width, height
         return self._rendered_pdf_page_dimensions()
 
+    def _overlay_frame(self, page: Page) -> Page:
+        return page.overlay_frame((self._pdf_width_pts, self._pdf_height_pts))
+
     def _overlay_pdf_tile_transform(self) -> QTransform | None:
         page = self._current_page
         transform = QTransform()
         if page is None:
             return transform
-        rect_x, rect_y, rect_w, rect_h = page.overlay_frame().overlay_rect_page_points()
+        frame = self._overlay_frame(page)
+        rect_x, rect_y, rect_w, rect_h = frame.overlay_rect_page_points()
         if rect_w <= 0.0 or rect_h <= 0.0:
             return None
         source_w = self._overlay_pdf_width_pts
@@ -556,7 +560,7 @@ class PageLoaderMixin:
         overlay_height: float,
         view_scale: float,
     ) -> QTransform | None:
-        frame = page.overlay_frame()
+        frame = self._overlay_frame(page)
         rect_x, rect_y, rect_w, rect_h = frame.overlay_rect_canvas(
             frame.effective_width_pts * view_scale,
             frame.effective_height_pts * view_scale,

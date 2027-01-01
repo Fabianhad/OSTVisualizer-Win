@@ -1,10 +1,14 @@
 import errno
 import os
 
+from ....domain.entities.condition import Condition
 from ..core import ost_geometry
 from ..utils.replaced_files import files_replaced_on_success
 from . import ost_dxf
-from .base_exporter import BaseExporter
+from .base_exporter import MAX_MATERIAL_NAME_LENGTH, BaseExporter
+
+_CHARACTERS_REFUSED_IN_LAYER_NAMES = str.maketrans(dict.fromkeys('",=`', "_"))
+_KEPT_NAME_END_LENGTH = len("_12345678")
 
 
 def _save_failure(path: str) -> OSError:
@@ -15,6 +19,19 @@ class DXFExporter(BaseExporter):
     def __init__(self, coord_system, color_service, takeoff_service):
         super().__init__(coord_system, color_service, takeoff_service)
         self.native_writer = ost_dxf.DXFWriter()
+
+    def _material_name(self, condition_uid: str, condition: Condition) -> str:
+        name = super()._material_name(condition_uid, condition)
+        if len(name) <= MAX_MATERIAL_NAME_LENGTH:
+            return name
+        start = name[: MAX_MATERIAL_NAME_LENGTH - _KEPT_NAME_END_LENGTH]
+        return start + name[-_KEPT_NAME_END_LENGTH:]
+
+    @staticmethod
+    def _sanitize_material_name(name: str) -> str:
+        return BaseExporter._sanitize_material_name(
+            name.translate(_CHARACTERS_REFUSED_IN_LAYER_NAMES)
+        )
 
     def _write_output(
         self,

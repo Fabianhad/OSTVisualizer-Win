@@ -1237,6 +1237,61 @@ class UndoRedoServiceLockedBidRefusalTests(unittest.TestCase):
                     self.assertIs(getattr(service, name)(), False)
                 self.assertEqual(shown.call_args.args[2], reason)
 
+    def test_a_redo_that_can_no_longer_be_done_leaves_the_list_after_its_message(self):
+        def gone(*_done):
+            raise _target_gone()
+
+        def refused(*_done):
+            fail_with(HistoryStepRefusedError("The view is gone."))
+
+        def committed(complete):
+            complete(_history_result(MutationOutcomeStatus.COMMITTED))
+
+        for local in (False, True):
+            for step, boxes in ((gone, 1), (refused, 0)):
+                with self.subTest(local=local, step=step.__name__):
+                    service = UndoRedoService()
+                    service.set_active_bid(BidRef("database", "7"))
+                    push = service.push_local if local else service.push
+                    done = (lambda: True) if local else committed
+                    push(done, done, label="older")
+                    push(done, step, label="gone")
+                    service.push_local(lambda: True, lambda: True, label="newer")
+                    for _step in range(3):
+                        service.undo()
+                    self.assertIs(service.redo(), True)
+                    changes = []
+                    service.set_change_callback(
+                        lambda service=service, changes=changes: changes.append(
+                            (service.can_redo(), service.undo_label())
+                        )
+                    )
+                    with patch(f"{_UNDO_MODULE}.show_error") as shown:
+                        self.assertIs(service.redo(), False)
+                        self.assertEqual(shown.call_count, boxes)
+                        self.assertEqual(changes[-1], (True, "older"))
+                        self.assertIs(service.redo(), True)
+                    self.assertEqual(shown.call_count, boxes)
+                    self.assertEqual(service.undo_label(), "newer")
+                    self.assertIs(service.can_redo(), False)
+
+    def test_an_undo_that_can_no_longer_be_done_stays_on_the_list(self):
+        for error in (_target_gone(), HistoryStepRefusedError("The view is gone.")):
+            with self.subTest(type(error).__name__):
+                service = UndoRedoService()
+                service.set_active_bid(BidRef("database", "7"))
+                service.push_local(lambda error=error: fail_with(error), lambda: True)
+                with patch(f"{_UNDO_MODULE}.show_error"):
+                    self.assertIs(service.undo(), False)
+                self.assertIs(service.can_undo(), True)
+
+    def test_the_message_for_a_redo_whose_target_is_gone_says_it_was_removed(self):
+        self.assertEqual(
+            UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE_BECAUSE,
+            "The change could not be redone because the page or item it belongs to no "
+            "longer exists. It was removed from the redo history.",
+        )
+
     def test_an_automatic_undo_that_cannot_be_submitted_only_logs_and_returns_false(
         self,
     ):
@@ -1889,10 +1944,10 @@ class LostHistoryTransitionWindowNoticeTests(unittest.TestCase):
                         self.assertEqual(
                             self._messages(),
                             ["Your change was not saved. The view is gone."]
-                            * (2 * asked),
+                            * ((1 if redo else 2) * asked),
                         )
                         self.assertEqual(self.published, [])
-                        self.assertIs(self.history.can_redo(), redo)
+                        self.assertIs(self.history.can_redo(), False)
                         self.assertIs(self.history.undo_waits_for_save(), False)
 
     def test_a_refused_local_step_nobody_asked_for_is_told_nowhere(self):
@@ -2023,18 +2078,19 @@ class LostHistoryTransitionNoticeTests(unittest.TestCase):
         return [(event, {"message": message, "unsaved_change": True})]
 
     def test_a_lost_undo_or_redo_is_told_once_and_can_be_tried_again(self):
-        for status, reason in (
-            (MutationOutcomeStatus.FAILED_BEFORE_COMMIT, "secret-7"),
-            (MutationOutcomeStatus.FAILED_BEFORE_COMMIT, ""),
-            (MutationOutcomeStatus.CANCELLED_BEFORE_START, "secret-7"),
-            (MutationOutcomeStatus.REJECTED, "secret-7"),
+        for status, reason, told in (
+            (MutationOutcomeStatus.FAILED_BEFORE_COMMIT, "secret-7", ""),
+            (MutationOutcomeStatus.FAILED_BEFORE_COMMIT, "", ""),
+            (MutationOutcomeStatus.CANCELLED_BEFORE_START, "secret-7", " secret-7"),
+            (MutationOutcomeStatus.CANCELLED_BEFORE_START, "", ""),
+            (MutationOutcomeStatus.REJECTED, "secret-7", ""),
         ):
             for redo, message in ((False, self.UNDONE), (True, self.REDONE)):
                 with self.subTest(status=status.value, reason=reason, redo=redo):
                     self.setUp()
                     with self.assertLogs("ost_visualizer", "INFO") as logs:
                         self._lose(self._result(status, message=reason), redo=redo)
-                    self.assertEqual(self.published, self._notice(message))
+                    self.assertEqual(self.published, self._notice(message + told))
                     self.assertEqual(len(logs.records), 1)
                     self.assertNotIn("secret-7", logs.output[0])
                     self.assertEqual(self.history.can_redo(), redo)
@@ -2394,6 +2450,75 @@ class _HistoryModel:
 
 def history_hunt(seed, steps=60):
     return _HistoryModel(NonCryptographicRandom(seed)).run(steps)
+
+
+class UncertainSaveHistoryTests(unittest.TestCase):
+    """An uncertain save clears every window's list; the main window keeps its own only
+    while it shows another database."""
+
+    def setUp(self):
+        self.main, self.first, self.second = (UndoRedoService() for _ in range(3))
+        self.main.set_active_bid(BidRef("a.mdb", "1"))
+        self.first.set_active_bid(BidRef("a.mdb", "2"))
+        self.second.set_active_bid(BidRef("sql-db", "3"))
+        for window in (self.first, self.second):
+            window.join_main_window(self.main)
+
+    def fill(self, *histories):
+        for history in histories:
+            history.push_local(lambda: True, lambda: True)
+
+    def steps(self):
+        return tuple(
+            history.can_undo() for history in (self.main, self.first, self.second)
+        )
+
+    def test_the_answer_names_whose_steps_were_lost(self):
+        main, first, second = self.main, self.first, self.second
+        for saver, filled, answer in (
+            (main, (main, first, second), (True, True)),
+            (first, (main, first, second), (True, True)),
+            (main, (main,), (True, False)),
+            (first, (first,), (True, False)),
+            (main, (second,), (False, True)),
+            (first, (main,), (False, True)),
+            (first, (second,), (False, True)),
+            (main, (), (False, False)),
+            (first, (), (False, False)),
+        ):
+            with self.subTest(saver=saver, filled=filled):
+                self.fill(*filled)
+                self.assertEqual(saver.clear_after_uncertain_save("A.MDB"), answer)
+                self.assertEqual(self.steps(), (False, False, False))
+
+    def test_only_a_main_window_with_another_database_keeps_its_steps(self):
+        for saver, answer in ((self.main, (False, True)), (self.first, (True, True))):
+            with self.subTest(saver=saver):
+                self.fill(self.first, self.second)
+                if not self.main.can_undo():
+                    self.fill(self.main)
+                self.assertEqual(saver.clear_after_uncertain_save("b.mdb"), answer)
+                self.assertEqual(self.steps(), (True, False, False))
+
+    def test_a_queued_undo_in_another_window_ends_without_a_step(self):
+        completions = []
+        self.second.push(completions.append, completions.append)
+        self.assertIs(self.second.undo(), True)
+        self.assertEqual(self.main.clear_after_uncertain_save("a.mdb"), (False, True))
+        completions[0](
+            QueuedMutationResult(
+                database_id="sql-db",
+                runtime_generation=1,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.COMMITTED,
+                commit_attempted=True,
+            )
+        )
+        self.assertFalse(
+            self.second.can_undo()
+            or self.second.can_redo()
+            or self.second.undo_waits_for_save()
+        )
 
 
 class HistoryRemoteChangeHuntTests(unittest.TestCase):

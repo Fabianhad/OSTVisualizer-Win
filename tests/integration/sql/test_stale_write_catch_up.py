@@ -287,14 +287,19 @@ class StaleWriteCatchUpTests(_StaleWriteBase):
         self.assertEqual(convergence_violations(self.model), [])
 
     def test_the_catch_up_happens_before_the_next_queued_write(self):
+        """The second write carries no version of its own: only a catch-up that
+        ran before it can show that B changed its item too."""
         stale, other, _third = self.takeoffs
         self.remote_change(stale)
         self.remote_change(other, REMOTE_X + 1)
         first = self.edit(self.a, stale, 7)
-        second = self.edit(self.a, other, 8)
+        second = self.edit(self.a, other, 8, version=None)
         self.assertTrue(self.rounds(lambda: bool(second.results)))
         self.assertEqual(self.outcome(first), MutationOutcomeStatus.CONFLICT)
         self.assertEqual(self.outcome(second), MutationOutcomeStatus.CONFLICT)
+        self.assertEqual(
+            self.model.database.rows[("takeoff", other)]["x"], REMOTE_X + 1
+        )
         self.assertEqual(self.ui.reloads, [])
         self.assertEqual(self.ui.notices.count(TAKEOFF_NOTICE), 1, self.ui.notices)
         self.assertTrue(self.model.settle())

@@ -1198,16 +1198,28 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         # The dialog reads the import naming option through the handler.
         self.assertEqual(run.dialog.pdf_page_naming_fn(), "extracted")
 
+    MISSING_BID = (
+        "Bids has no row for UID 7; the requested authoritative owner does not exist."
+    )
+
     def test_mdb_cover_sheet_save_failure_is_reported_and_keeps_the_dialog(self):
-        run = self._open_mdb_cover_sheet(save_result=WriteReloadResult())
-        self.assertEqual(len(run.saved), 1)
-        self.assertEqual(run.may_close, [False])
-        run.critical.assert_called_once_with(
-            run.dialog,
-            "Cover Sheet",
-            f"Failed to save cover sheet data. {DB_LOCKED_HINT}",
-        )
-        run.warning.assert_not_called()
+        for reason, shown in (
+            (None, DB_LOCKED_HINT),
+            (self.MISSING_BID, self.MISSING_BID),
+            ("[HY000] driver text (-1)", DB_LOCKED_HINT),
+        ):
+            with self.subTest(reason=reason):
+                run = self._open_mdb_cover_sheet(
+                    save_result=WriteReloadResult(failure_reason=reason)
+                )
+                self.assertEqual(len(run.saved), 1)
+                self.assertEqual(run.may_close, [False])
+                run.critical.assert_called_once_with(
+                    run.dialog,
+                    "Cover Sheet",
+                    f"Failed to save cover sheet data. {shown}",
+                )
+                run.warning.assert_not_called()
 
     def test_a_raised_cover_sheet_save_error_is_reported(self):
         refusal = "Every page folder needs a name. Enter a name and save again."
@@ -1228,12 +1240,18 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         denied = FILE_ERROR_REASONS_MESSAGE_ACCESS_TO_THE_FILE_WAS_DENIED
         for result, expected in (
             (WriteReloadResult(), message),
+            (
+                WriteReloadResult(failure_reason=self.MISSING_BID),
+                f"Failed to save job status. {self.MISSING_BID}",
+            ),
+            (WriteReloadResult(failure_reason="[HY000] driver text (-1)"), message),
             (RuntimeError("driver text"), message),
             (PermissionError(13, "raw"), denied),
         ):
             with self.subTest(result=result):
                 run = self._open_mdb_cover_sheet(save_result=result, locked=True)
                 self.assertEqual(run.may_close, [False])
+                run.warning.assert_not_called()
                 run.critical.assert_called_once_with(
                     run.dialog,
                     "Cover Sheet",

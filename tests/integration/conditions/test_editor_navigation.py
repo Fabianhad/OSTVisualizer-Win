@@ -19,14 +19,27 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.dtos.update_condition_dto import (
     UpdateConditionResultDto,
 )
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
+from ost_visualizer.domain.entities.cdn_type import CdnType
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
+from ost_visualizer.domain.entities.folder import Folder
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.layer import BidLayer
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
+from ost_visualizer.presentation.dialogs import edit_condition_dialog
+from ost_visualizer.presentation.dialogs.condition_types_dialog import (
+    ConditionTypesDialog,
+)
 from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
     EditConditionDialog,
 )
+from ost_visualizer.presentation.dialogs.layers_dialog import LayersDialog
+from ost_visualizer.presentation.handlers import condition_action_handler
 from ost_visualizer.presentation.handlers.condition_action_handler import (
     ConditionActionHandler,
 )
@@ -34,8 +47,11 @@ from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from ost_visualizer.presentation.utils.ost_blocking import exec_with_ost_blocking
 from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
 )
+from tests.helpers.uncertain_save import RecordedSaves
 from tests.helpers.workspace_state import make_workspace_state_model
+from tests.presentation.dialogs.master_data_support import FakeIconProvider
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import logging
@@ -1604,6 +1620,50 @@ class ConditionEditorNavigationOwnershipTests(unittest.TestCase):
         )
         self.assertEqual(len(harness.writer.writes), 1)
 
+    def test_a_layer_shown_or_hidden_between_two_saves_is_no_changed_condition(self):
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                harness = self._make_harness(sql=sql)
+
+                def execute(dialog, *, harness=harness):
+                    for name, show in (("Hidden", False), ("Shown", True)):
+                        harness.data.conditions["c2"].layer_visible = show
+                        dialog._name_edit.setText(name)
+                        dialog._apply_btn.click()
+                    return dialog.result()
+
+                self.assertEqual(self._open_and_execute(harness, execute), [])
+                self.assertEqual(
+                    [changes["name"] for _uid, changes in harness.writer.writes],
+                    ["Hidden", "Shown"],
+                )
+
+    def test_a_change_by_someone_else_beside_a_hidden_layer_is_still_refused(self):
+        for sql in (False, True):
+            for changes in ({"height": 9.0}, {"layer_uid": "5"}, None):
+                with self.subTest(sql=sql, changes=changes):
+                    harness = self._make_harness(sql=sql)
+
+                    def change(*, harness=harness, changes=changes):
+                        other = harness.data.conditions.pop("c2")
+                        if changes is not None:
+                            harness.data.conditions["c2"] = replace(other, **changes)
+
+                    harness.writer.after_reconstruct = change
+
+                    def execute(dialog, *, harness=harness):
+                        harness.data.conditions["c2"].layer_visible = False
+                        dialog._name_edit.setText("Typed")
+                        dialog._apply_btn.click()
+                        return dialog.result()
+
+                    self.assertEqual(
+                        self._open_and_execute(harness, execute),
+                        [
+                            CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_AUTHORITATIVE_CONDITION
+                        ],
+                    )
+
     def test_successful_save_rejects_same_ref_bid_replacement(self):
         harness = self._make_harness()
 
@@ -2217,3 +2277,432 @@ class ConditionEditorNavigationFormTests(unittest.TestCase):
         self.assertEqual([uid for uid, _changes in attempts], ["c1"])
         self.assertEqual(attempts[0][1]["name"], "Rejected rename")
         self.assertEqual(harness.data.conditions["c1"].name, "Condition 1")
+
+
+class NewEntryInsideTheConditionEditorTests(unittest.TestCase):
+    """A type or layer created in the condition window reloads the Access file."""
+
+    REFUSED = "The active bid or edit access changed."
+
+    setUpClass = classmethod(
+        ConditionEditorNavigationOwnershipTests.setUpClass.__func__
+    )
+    setUp = ConditionEditorNavigationOwnershipTests.setUp
+    tearDown = ConditionEditorNavigationOwnershipTests.tearDown
+    _make_harness = ConditionEditorNavigationOwnershipTests._make_harness
+    _make_mdb_creation_harness = (
+        ConditionEditorNavigationOwnershipTests._make_mdb_creation_harness
+    )
+
+    def make_file(self):
+        """The Access file that the real write and reload use cases work on."""
+        self.addCleanup(setattr, _Access, "allowed", True)
+        harness = self._make_mdb_creation_harness(foldered=True)
+        data = harness.data
+        writer = harness.writer
+        manager = data.model.file_manager
+        read_bid = manager.prepare_bid_load
+        file = SimpleNamespace(
+            conditions=read_bid().bid_conditions,
+            folders=read_bid().bid_condition_folders,
+            bid=data.get_hierarchy().loaded_files[0].orphan_bids[0],
+            types={},
+            layers=[],
+            updates=[],
+            during_save=lambda: None,
+            after_save=lambda: None,
+        )
+
+        def copies(rows):
+            return {uid: replace(row) for uid, row in rows.items()}
+
+        def read():
+            loaded = read_bid()
+            return BidLoadResult(
+                bid_conditions={
+                    **copies(file.conditions),
+                    **{
+                        uid: row
+                        for uid, row in loaded.bid_conditions.items()
+                        if uid == "4"
+                    },
+                },
+                bid_condition_folders=copies(file.folders),
+            )
+
+        def update(_database, _bid_uid, uid, dto):
+            changes = dto.get_changes()
+            file.conditions[uid] = replace(file.conditions[uid], **changes)
+            file.updates.append((uid, changes))
+            return UpdateConditionResultDto(success=True)
+
+        def saved(value):
+            file.during_save()
+            return value
+
+        def save_types(_database, changes):
+            created = {}
+            for new in changes["new"]:
+                uid = str(len(file.types) + 1)
+                file.types[uid] = CdnType(uid, new["name"])
+                created[new["uid"]] = uid
+            for updated in changes["updated"]:
+                file.types[updated["uid"]] = CdnType(updated["uid"], updated["name"])
+            return saved(created)
+
+        def insert_layer(_database, bid_uid, name, after_sequence):
+            uid = str(len(file.layers) + 1)
+            file.layers.append(BidLayer(uid, bid_uid, name, True, after_sequence + 1))
+            return saved(uid)
+
+        manager.prepare_bid_load = lambda *_args: read()
+        writer._update_condition = SimpleNamespace(execute=update)
+        writer._condition_family_reader = lambda *_args: (
+            copies(file.conditions),
+            copies(file.folders),
+        )
+        writer._save_condition_types = SimpleNamespace(execute=save_types)
+        writer._insert_layer = SimpleNamespace(execute=insert_layer)
+        reads = _ReadService()
+        reads.read_cdn_types = lambda _path: dict(file.types)
+        reads.read_bid_layers_to_edit = lambda _path, _bid: list(file.layers)
+        harness.handler._read_service = reads
+        coordinator = harness.handler._coordinator
+        coordinator.main_window = SimpleNamespace(icon_provider=FakeIconProvider())
+        for event in (AppEvents.DATABASE_REFRESHED, AppEvents.CONDITIONS_CHANGED):
+            harness.event_bus.subscribe(event, lambda **_event: file.after_save())
+        return harness, file
+
+    @staticmethod
+    def type_a_name(editor):
+        editor._type_edit.setText("Steel")
+
+    def add_in_the_list(self, window_class, open_button, name):
+        def show(window):
+            window._on_new()
+            item = window._pending_new_item
+            item.setText(window.tree.columnCount() - 1, name)
+            window._on_select()
+            return window.result()
+
+        with patch.object(window_class, "exec", show):
+            open_button.click()
+
+    def add_type(self, editor):
+        self.add_in_the_list(ConditionTypesDialog, editor._type_picker_btn, "Steel")
+
+    def add_layer(self, editor):
+        self.add_in_the_list(LayersDialog, editor._layer_picker_btn, "Level 2")
+
+    def use_editor(self, harness, opener, use):
+        warnings = []
+
+        def show(dialog, _events):
+            self.widgets.append(dialog)
+            use(dialog)
+            return dialog.result()
+
+        with (
+            patch.object(condition_action_handler, "exec_with_ost_blocking", show),
+            patch.object(
+                edit_condition_dialog, "confirm_not_found", lambda *_args: True
+            ),
+            patch.object(
+                QtWidgets.QMessageBox,
+                "warning",
+                lambda _parent, _title, message, *_options: warnings.append(message),
+            ),
+        ):
+            if opener == "edit":
+                harness.handler.on_edit_requested(["c1"])
+            else:
+                harness.handler.on_create_requested("f1")
+        return warnings
+
+    def test_the_condition_is_saved_after_its_window_created_an_entry(self):
+        for opener in ("edit", "create"):
+            for add, field in (
+                (self.type_a_name, "cdn_type_uid"),
+                (self.add_type, "cdn_type_uid"),
+                (self.add_layer, "layer_uid"),
+            ):
+                with self.subTest(opener=opener, add=add.__name__):
+                    harness, file = self.make_file()
+                    original = harness.data.get_bid(harness.bid_ref)
+                    results = []
+
+                    def use(dialog, *, add=add, results=results):
+                        dialog._name_edit.setText("Renamed")
+                        add(dialog)
+                        dialog._ok_btn.click()
+                        results.append(dialog.result())
+
+                    self.assertEqual(self.use_editor(harness, opener, use), [])
+                    self.assertEqual(
+                        results, [QtWidgets.QDialog.DialogCode.Accepted.value]
+                    )
+                    self.assertIsNot(harness.data.get_bid(harness.bid_ref), original)
+                    if opener == "edit":
+                        ((uid, changes),) = file.updates
+                        self.assertEqual(uid, "c1")
+                        self.assertEqual(changes["name"], "Renamed")
+                        self.assertEqual(changes[field], "1")
+                    else:
+                        (spec,) = harness.writes
+                        self.assertEqual(spec.name, "Renamed")
+                        self.assertEqual(getattr(spec, field), "1")
+                        self.assertEqual(
+                            harness.sidebar.get_selected_condition_uids(), ["4"]
+                        )
+
+    def test_the_window_goes_on_after_several_created_entries(self):
+        harness, file = self.make_file()
+
+        def use(dialog):
+            dialog._name_edit.setText("First")
+            self.add_type(dialog)
+            self.add_layer(dialog)
+            dialog._apply_btn.click()
+            self.add_in_the_list(LayersDialog, dialog._layer_picker_btn, "Level 3")
+            with patch.object(
+                edit_condition_dialog,
+                "confirm_save_discard_cancel",
+                lambda *_args, **_options: True,
+            ):
+                dialog._next_btn.click()
+            dialog._name_edit.setText("Second")
+            self.add_in_the_list(ConditionTypesDialog, dialog._type_picker_btn, "Wood")
+            dialog._ok_btn.click()
+
+        self.assertEqual(self.use_editor(harness, "edit", use), [])
+        self.assertEqual([uid for uid, _changes in file.updates], ["c1", "c1", "c2"])
+        self.assertEqual(
+            (
+                file.conditions["c1"].name,
+                file.conditions["c1"].cdn_type_uid,
+                file.conditions["c1"].layer_uid,
+                file.conditions["c2"].name,
+                file.conditions["c2"].cdn_type_uid,
+            ),
+            ("First", "1", "2", "Second", "2"),
+        )
+
+    def assert_refused(self, opener, change, *, moment="during_save"):
+        harness, file = self.make_file()
+        setattr(file, moment, lambda: change(harness, file))
+
+        def use(dialog):
+            dialog._name_edit.setText("Renamed")
+            self.type_a_name(dialog)
+            dialog._ok_btn.click()
+
+        self.assertEqual(self.use_editor(harness, opener, use), [self.REFUSED])
+        self.assertEqual((file.updates, harness.writes), ([], []))
+
+    def test_a_real_change_during_the_creation_is_still_refused(self):
+        def rename_bid(_harness, file):
+            file.bid.name = "Another project"
+
+        def change_units(_harness, file):
+            file.bid.measure_base = 1
+
+        def change_condition(_harness, file):
+            file.conditions["c1"] = replace(file.conditions["c1"], height=9.0)
+
+        def delete_condition(_harness, file):
+            file.conditions.pop("c1", None)
+
+        def rename_folder(_harness, file):
+            file.folders["f1"] = replace(file.folders["f1"], name="Another folder")
+
+        def delete_folder(_harness, file):
+            file.folders.pop("f1", None)
+
+        def take_the_edit_right(_harness, _file):
+            _Access.allowed = False
+
+        for opener, change in (
+            ("edit", rename_bid),
+            ("edit", change_units),
+            ("edit", change_condition),
+            ("edit", delete_condition),
+            ("edit", take_the_edit_right),
+            ("create", rename_bid),
+            ("create", change_units),
+            ("create", rename_folder),
+            ("create", delete_folder),
+            ("create", take_the_edit_right),
+        ):
+            with self.subTest(opener=opener, change=change.__name__):
+                _Access.allowed = True
+                self.assert_refused(opener, change)
+
+    def test_another_open_bid_after_the_creation_is_still_refused(self):
+        def open_another_bid(harness, _file):
+            harness.active_bid[0] = BidRef(harness.bid_ref.file_path, "8")
+
+        for opener in ("edit", "create"):
+            with self.subTest(opener=opener):
+                self.assert_refused(opener, open_another_bid, moment="after_save")
+
+    def test_a_reload_before_the_creation_is_still_refused(self):
+        for opener in ("edit", "create"):
+            with self.subTest(opener=opener):
+                harness, file = self.make_file()
+
+                def use(dialog, *, harness=harness):
+                    model = harness.data.model
+                    model.current_bid = replace(model.current_bid)
+                    dialog._name_edit.setText("Renamed")
+                    self.type_a_name(dialog)
+                    dialog._ok_btn.click()
+
+                self.assertEqual(self.use_editor(harness, opener, use), [self.REFUSED])
+                self.assertEqual(len(file.types), 1)
+                self.assertEqual((file.updates, harness.writes), ([], []))
+
+    def test_a_type_that_was_only_renamed_still_refuses_the_condition(self):
+        harness, file = self.make_file()
+        file.types["1"] = CdnType("1", "Stel")
+
+        def rename(window):
+            window.tree.topLevelItem(0).setText(0, "Steel")
+            return window.result()
+
+        def use(dialog):
+            dialog._name_edit.setText("Renamed")
+            with patch.object(ConditionTypesDialog, "exec", rename):
+                dialog._type_picker_btn.click()
+            dialog._ok_btn.click()
+
+        self.assertEqual(self.use_editor(harness, "edit", use), [self.REFUSED])
+        self.assertEqual(file.types["1"].name, "Steel")
+        self.assertEqual(file.updates, [])
+
+    def test_the_pages_and_counts_of_the_bid_are_no_changed_bid(self):
+        for field, value in (
+            ("page_count", 5),
+            ("condition_count", 5),
+            ("folders", {"9": Folder("9", "Plans")}),
+            ("pages_without_folder", [Page("1", "Ground floor", zoom_fac=2.0)]),
+        ):
+            with self.subTest(field=field):
+                harness, file = self.make_file()
+
+                def use(dialog, *, harness=harness, field=field, value=value):
+                    setattr(harness.data.get_bid(harness.bid_ref), field, value)
+                    dialog._name_edit.setText("Renamed")
+                    self.type_a_name(dialog)
+                    dialog._ok_btn.click()
+
+                self.assertEqual(self.use_editor(harness, "edit", use), [])
+                self.assertEqual(file.conditions["c1"].name, "Renamed")
+
+    def test_a_layer_hidden_before_the_creation_is_no_changed_condition(self):
+        harness, file = self.make_file()
+
+        def use(dialog):
+            harness.data.get_bid_conditions()["c2"].layer_visible = False
+            file.conditions["c2"] = replace(file.conditions["c2"], layer_visible=False)
+            dialog._name_edit.setText("Renamed")
+            self.type_a_name(dialog)
+            dialog._ok_btn.click()
+
+        self.assertEqual(self.use_editor(harness, "edit", use), [])
+        self.assertEqual(file.conditions["c1"].name, "Renamed")
+
+    def test_a_layer_shown_or_hidden_in_the_layers_window_is_no_change(self):
+        for opener, add in (
+            ("edit", None),
+            ("edit", self.add_layer),
+            ("create", None),
+            ("create", self.add_layer),
+        ):
+            with self.subTest(opener=opener, created=add is not None):
+                harness, file = self.make_file()
+                file.layers.append(BidLayer("1", "7", "Walls", True, 1))
+                for conditions in (file.conditions, harness.data.get_bid_conditions()):
+                    conditions["c2"] = replace(conditions["c2"], layer_uid="1")
+                coordinator = harness.handler._coordinator
+
+                def show_one(uid, show, *, harness=harness, file=file):
+                    harness.data.update_layer_visibility(uid, show)
+                    file.conditions["c2"].layer_visible = show
+                    return True
+
+                def show_all(show, *, harness=harness, file=file):
+                    harness.data.set_bid_layer_visibility(file.layers)
+                    harness.data.update_all_layer_visibility(show)
+                    file.conditions["c2"].layer_visible = show
+                    return True
+
+                coordinator.update_layer_visibility_deferred = show_one
+                coordinator.update_all_layers_visibility_deferred = show_all
+                seen = []
+
+                def in_the_list(dialog, act, *, harness=harness, seen=seen):
+                    def show(window):
+                        act(window)
+                        return window.result()
+
+                    with patch.object(LayersDialog, "exec", show):
+                        dialog._layer_picker_btn.click()
+                    seen.append(harness.data.get_bid_conditions()["c2"].layer_visible)
+
+                def use(dialog, *, opener=opener, add=add, in_the_list=in_the_list):
+                    if add is not None:
+                        add(dialog)
+                    if opener == "edit":
+                        for name, act in (
+                            ("First", lambda window: window._checkboxes[0].click()),
+                            ("Second", lambda window: window.btn_check_all.click()),
+                        ):
+                            in_the_list(dialog, act)
+                            dialog._name_edit.setText(name)
+                            dialog._apply_btn.click()
+                    in_the_list(dialog, lambda window: window.btn_uncheck_all.click())
+                    dialog._name_edit.setText("Last")
+                    dialog._ok_btn.click()
+
+                self.assertEqual(self.use_editor(harness, opener, use), [])
+                if opener == "edit":
+                    self.assertEqual(seen, [False, True, False])
+                    self.assertEqual(
+                        [changes["name"] for _uid, changes in file.updates],
+                        ["First", "Second", "Last"],
+                    )
+                else:
+                    self.assertEqual(seen, [False])
+                    self.assertEqual([spec.name for spec in harness.writes], ["Last"])
+
+    def test_the_condition_is_saved_after_an_uncertain_creation(self):
+        for opener in ("edit", "create"):
+            with self.subTest(opener=opener):
+                harness, file = self.make_file()
+                saves = RecordedSaves()
+
+                def recover(file_path, show, *, harness=harness, saves=saves):
+                    harness.writer._reload_database(file_path)
+                    saves.recover_uncertain_save(file_path, show)
+
+                def lose_the_answer(*, file=file):
+                    file.during_save = lambda: None
+                    raise DatabaseCommitError
+
+                harness.handler._coordinator.recover_uncertain_save = recover
+                file.during_save = lose_the_answer
+
+                def use(dialog):
+                    dialog._name_edit.setText("Renamed")
+                    self.type_a_name(dialog)
+                    dialog._ok_btn.click()
+                    dialog._ok_btn.click()
+
+                self.assertEqual(
+                    self.use_editor(harness, opener, use),
+                    [UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE],
+                )
+                self.assertEqual(
+                    [entry.name for entry in file.types.values()], ["Steel"]
+                )
+                self.assertEqual(len(file.updates) + len(harness.writes), 1)

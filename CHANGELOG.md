@@ -384,9 +384,114 @@
   database is added to the list later instead of being reported as failed. A
   removed database does not come back after the list was damaged, and a check
   mark changed in another open copy is kept.
+- **Names two people change.** On an Access database, a new name for a
+  condition type or layer is not stored when another user has renamed it in the
+  meantime. A message says so, and the list shows the name of the other user.
+- **HTML export without a drawing.** When the drawing of a page is missing,
+  damaged, locked or a scan, it is not in the HTML file. The file is still
+  written, and a message then names these pages.
+- **Projects and bids that someone else changed.** On an Access database, every
+  command on a project or bid, and every change in an open bid, first checks
+  that it is still the one in the list. When another user has renamed, deleted
+  or replaced it, nothing is changed, a message says so, and the list is read
+  again.
 - **AI tools and condition folders.** The bid summary says when the condition
   folders could not be read, and a proposal that creates conditions is not sent
   for approval until they are read again.
+- **DXF layer names.** Characters AutoCAD does not accept are replaced with an
+  underscore, and very long names are shortened and stay different from each
+  other. In OBJ, DXF and FBX files two conditions never share one material or
+  layer name.
+- **Uncertain saves on Access databases.** When it is not certain that a change
+  was saved, the windows for employees, job statuses, payroll classes, bid
+  areas, condition types and default layers close after the message, so the same
+  entry is not saved twice. The Undo list of every open window of that database
+  is cleared, and one message says so.
+- **Employee Detail.** It says when the chosen payroll class was deleted by
+  another user and goes back to the previous one, or leaves the field empty if
+  that is gone too.
+- **Cover Sheet and job statuses.** The Cover Sheet says so when another user
+  deletes the job status or estimator of the bid. The open job status list shows
+  the changes of other users at once.
+- **Undo brings items back as they were.** A text without a layer stays without
+  one. When the layer of a deleted annotation was deleted meanwhile, the
+  annotation comes back on the layer "Annotation" and a message says so. A
+  percent complete entry whose labor activity is gone is left out, with a
+  message.
+- **Undo in a second window.** On an Access database, a deleted line, dimension
+  or arrow comes back without its links to takeoffs, so it is never linked to
+  the wrong one.
+- **Redo of an item that no longer exists.** The step is removed from the redo
+  list after its message.
+- **Notes and views.** Leaving a saved note empty shows a message and keeps its
+  text. A new view whose name is already used is removed when you go on to
+  another note or view.
+- **Waiting changes on shared databases.** The status bar warns when changes
+  that wait for the connection could be kept only in memory and would be lost if
+  the app closes. The notice is no longer lost behind a more important status.
+  Unloading a database whose changes wait for a reload says so and offers
+  Reload.
+- **Reasons for cancelled changes.** A cancelled change on a shared database
+  says why, for example that the database was closed or the connection ended.
+  When the session is lost, the reason is shown once in the status bar instead
+  of also in a window; click the status to reload.
+- **Changes in a shared bid with a damaged row.** New items are refused with the
+  reason instead of being saved without being shown. After the connection was
+  lost during a save, you can change the same item again, and a colleague's
+  change you have not seen yet is not replaced by your next change. Damaged rows
+  are named again after you close and reopen the database.
+- **Set Scale and Adjust Images for several pages.** On a shared database, only
+  the pages another user changed are left out, and they are named. The other
+  pages are saved.
+- **Layers that could not be read.** Reading them again no longer unticks your
+  pages or resets the zoom, the position and the selection.
+- **Hide All and Show All.** Annotations without a layer stay on the plan and in
+  the PDF when the bid has no Annotation layer of its own. When the change could
+  not be saved, every layer is shown as it was before. Showing or hiding a layer
+  also stores the value for a second layer whose name differs only in capitals
+  or outer spaces.
+- **Typed names in the side panels.** You are told when a name is lost because
+  you lose the right to edit or the bid was deleted elsewhere. Switching Group
+  by Type keeps the name you are typing, and after an "already exists" message
+  the next name is saved. The layers list scrolls to a new layer. The app no
+  longer closes unexpectedly when a list is refreshed while that message is
+  open.
+- **Edit Condition.** A condition can be saved after you create a condition type
+  or layer from its window, or hide a layer there; before, the window said that
+  something had changed. When a new entry cannot be read again, one message says
+  so instead of up to three.
+- **Group by Type.** The open groups are also remembered after you look at
+  another bid.
+- **Pages without a stored size.** When the drawing is a PDF, the 3D view shows
+  it in the size of the PDF, and the plan shows the overlay, which can be moved
+  and aligned.
+- **Align Overlay Image.** When only the overlay is shown and the scan is taller
+  than its page, you can scroll to the lower part of the scan and click points
+  there.
+- **Overlays with an angle that is not valid.** A PDF export leaves them out
+  with the same warning as overlays without a size.
+- **Elevations with feet only.** A name such as "Wall @T 10'" is now read as 10
+  feet everywhere. Conditions stored with feet only change from height 0 to
+  their real height.
+- **Import of .ost and .osp files.** Records without a bid number are no longer
+  shown in a shared database, as in an Access database. A file is refused, and
+  nothing is stored, when a takeoff or area needs such a record and the bid
+  could not be opened; the message names the item. A character that cannot be
+  stored in a text or callout is named, too.
+- **Export of .ost and .osp files.** Items that point to a missing layer, folder
+  or area are no longer left out. They are exported without that link.
+- **Duplicate Bid.** It no longer fails when an item points to a row without a
+  bid number; the link is empty in the copy. Notes on a page without a bid
+  number are left out of the copy, and the app says how many. A bid whose
+  condition folders contain each other is duplicated with these folders at the
+  top level.
+- **Clearer reasons.** Rename Project, changing a job status, pasting and moving
+  bids and the Cover Sheet say why a change was refused. The hint about a locked
+  database appears only when no reason is known.
+- **AI changes that could not be applied.** When the condition folders cannot be
+  read, the AI is told so and that nothing was written.
+- **Log files.** A failed import or database reload records the file and the
+  type of the error, no longer the error text or values from the file.
 
 ### Changed
 

@@ -7,6 +7,7 @@ import unittest
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pyodbc
@@ -448,6 +449,10 @@ class MdbConnectionWorkflowTests(unittest.TestCase):
                 (),
                 {"is_editable": lambda _self, _database_id, _resource=None: True},
             )(),
+            project_data=SimpleNamespace(
+                find_listed_name=lambda *_args, **_kwargs: None,
+                find_listed_file=lambda _path: None,
+            ),
         )
         operation_calls = []
         result = service._execute_database_mutation(

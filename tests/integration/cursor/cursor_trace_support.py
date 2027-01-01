@@ -7,6 +7,7 @@ from ctypes import wintypes
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtTest import QTest
+from shiboken6 import isValid
 
 
 class _CursorTrace(QtCore.QObject):
@@ -132,3 +133,64 @@ class NativeCursor:
             return "another process"
         finally:
             self._kernel32.CloseHandle(process)
+
+
+class MessagePointer(NativeCursor):
+    """Move a pointer of its own over one test window; the real mouse stays free.
+
+    Qt applies the native cursor while it handles the mouse message of a window,
+    so ``enter`` sends that message to the native window that owns the widget,
+    hands Qt the enter and move events at once, and reads the cursor before any
+    other event can run. ``in_reach`` tells whether the real mouse could still
+    interfere, which it cannot while a window lies outside every monitor.
+    """
+
+    _WM_MOUSEMOVE = 0x0200
+
+    def __init__(self):
+        super().__init__()
+        self._user32.SendMessageW.argtypes = (
+            wintypes.HWND,
+            wintypes.UINT,
+            wintypes.WPARAM,
+            wintypes.LPARAM,
+        )
+        self._user32.MonitorFromWindow.argtypes = (wintypes.HWND, wintypes.DWORD)
+        self._user32.MonitorFromWindow.restype = wintypes.HANDLE
+        self._inside = None
+
+    def in_reach(self, widget):
+        return bool(
+            self._user32.MonitorFromWindow(int(widget.windowHandle().winId()), 0)
+        )
+
+    def enter(self, widget):
+        QtWidgets.QApplication.processEvents()
+        target = widget.windowHandle() or widget.nativeParentWidget().windowHandle()
+        screen_point = widget.mapToGlobal(widget.rect().center())
+        point = target.mapFromGlobal(screen_point)
+        pixels = QtCore.QPointF(point) * target.devicePixelRatio()
+        self._user32.SendMessageW(
+            int(target.winId()),
+            self._WM_MOUSEMOVE,
+            0,
+            int(pixels.x()) | int(pixels.y()) << 16,
+        )
+        send = QtWidgets.QApplication.sendEvent
+        if self._inside not in (None, target) and isValid(self._inside):
+            send(self._inside, QtCore.QEvent(QtCore.QEvent.Type.Leave))
+        self._inside = target
+        send(target, QtGui.QEnterEvent(point, point, screen_point))
+        no_button = QtCore.Qt.MouseButton.NoButton
+        send(
+            target,
+            QtGui.QMouseEvent(
+                QtCore.QEvent.Type.MouseMove,
+                point,
+                screen_point,
+                no_button,
+                no_button,
+                QtCore.Qt.KeyboardModifier.NoModifier,
+            ),
+        )
+        return self._user32.GetCursor()

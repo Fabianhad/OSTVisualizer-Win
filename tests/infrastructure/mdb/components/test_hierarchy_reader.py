@@ -2,6 +2,7 @@ import sqlite3
 import unittest
 from collections import namedtuple
 
+from ost_visualizer.application.dtos.collaboration_dtos import DamagedRow
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
     HierarchyPageInfo,
@@ -236,9 +237,16 @@ class HierarchyReaderTests(unittest.TestCase):
         with self.assertRaises(DamagedBidRowError):
             reader._parse_hierarchy(wrapped, "a.mdb")
         damaged = DamagedRows()
-        reader._parse_hierarchy(wrapped, "a.mdb", damaged)
-        self.assertEqual(list(damaged.by_bid), [1])
+        entry = reader._parse_hierarchy(wrapped, "a.mdb", damaged)
+        self.assertEqual(damaged.by_bid, {1: DamagedRow("BidPages", "5")})
         self.assertEqual(damaged.of_no_bid, [])
+        self.assertEqual(
+            [
+                (bid.uid, [page.uid for page in bid.pages_without_folder])
+                for bid in entry.orphan_bids
+            ],
+            [("1", []), ("2", ["6"])],
+        )
 
     def test_damaged_projects_and_bids_are_left_out_when_the_caller_collects_them(self):
         connection = self._hierarchy_connection(

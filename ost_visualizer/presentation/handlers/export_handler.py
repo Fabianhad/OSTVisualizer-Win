@@ -59,8 +59,11 @@ from ..texts import (
     EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_PAGE_TO,
     EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_PAGES_TO,
     EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_SUMMARY_TO,
+    EXPORT_HANDLER_MESSAGE_THE_DRAWING_OF_PAGE_IS_NOT_IN_THE_HTML_FILE,
+    EXPORT_HANDLER_MESSAGE_THE_DRAWINGS_OF_PAGES_ARE_NOT_IN_THE_HTML_FILE,
     EXPORT_HANDLER_MESSAGE_THE_SELECTED_BID_OR_PAGE_CHANGED,
     EXPORT_HANDLER_TEXT_NAMES_AND_MORE,
+    EXPORT_HANDLER_TITLE_DRAWING_LEFT_OUT,
     EXPORT_HANDLER_TITLE_EXPORT_BID_AS_OSP_PACKAGE,
     EXPORT_HANDLER_TITLE_EXPORT_BID_AS_OST,
     EXPORT_HANDLER_TITLE_EXPORT_CANCELLED,
@@ -657,6 +660,18 @@ class ExportHandler:
         )
         return filename or None
 
+    def _show_pages_without_drawing(self, page_names: tuple[str, ...]) -> None:
+        names = ", ".join(page_names)
+        show_warning(
+            self.window,
+            EXPORT_HANDLER_TITLE_DRAWING_LEFT_OUT,
+            (
+                EXPORT_HANDLER_MESSAGE_THE_DRAWING_OF_PAGE_IS_NOT_IN_THE_HTML_FILE
+                if len(page_names) == 1
+                else EXPORT_HANDLER_MESSAGE_THE_DRAWINGS_OF_PAGES_ARE_NOT_IN_THE_HTML_FILE
+            ).format(page_name=names, page_names=names),
+        )
+
     def _execute_export(self, request: ExportRequestDto) -> None:
         result = self.export_service.export(self.config_model.snapshot(), request)
         if result.success:
@@ -669,6 +684,8 @@ class ExportHandler:
                     else EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_PAGES_TO
                 ).format(page_count=result.page_count, filename=request.filename),
             )
+            if result.pages_without_drawing and isValid(self.window):
+                self._show_pages_without_drawing(result.pages_without_drawing)
         else:
             show_error(
                 self.window,

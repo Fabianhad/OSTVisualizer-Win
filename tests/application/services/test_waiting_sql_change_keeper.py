@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import uuid
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
@@ -191,6 +192,60 @@ class WaitingSqlChangeKeeperTests(WaitingSqlChangeKeeperFixture):
         self.assertEqual(
             [_name(change.operation_id) for change in fresh], ["op-1", "op-2", "new"]
         )
+
+    def test_it_knows_which_databases_have_changes_that_are_not_in_the_file(self):
+        self.assertTrue(self.keeper.all_in_file(_DATABASE))
+        self.keeper.keep(_GUID, _request("op-1"), _base())
+        self.assertTrue(self.keeper.all_in_file(_DATABASE))
+        self.journal.broken = True
+        self.keeper.keep(_GUID, _request("op-2", "1002"), ())
+        self.assertFalse(self.keeper.all_in_file(_DATABASE))
+        self.assertTrue(self.keeper.all_in_file("sql:other"))
+        self.keeper.forget(_id("op-2"))
+        self.assertTrue(self.keeper.all_in_file(_DATABASE))
+        self.keeper.keep(_GUID, _request("op-3", "1003"), ())
+        self.journal.broken = False
+        self.keeper.save_again(_DATABASE)
+        self.assertTrue(self.keeper.all_in_file(_DATABASE))
+
+    def test_a_change_kept_without_its_content_is_not_in_the_file(self):
+        big = _request(
+            "big", payload={"image": "x" * WAITING_SQL_CHANGE_MAX_PAYLOAD_BYTES}
+        )
+        self.keeper.keep(_GUID, big, ())
+        self.assertFalse(self.keeper.all_in_file(_DATABASE))
+        self.keeper.keep(_GUID, _request("small", "1002"), ())
+        self.assertFalse(self.keeper.all_in_file(_DATABASE))
+        self.keeper.forget(big.operation_id)
+        self.assertTrue(self.keeper.all_in_file(_DATABASE))
+        self.keeper.keep(_GUID, replace(_request("unanswered"), payload=None), ())
+        self.assertTrue(self.keeper.all_in_file(_DATABASE))
+
+    def test_it_knows_whether_the_named_changes_are_in_the_file(self):
+        self.keeper.keep(_GUID, _request("op-1"), ())
+        self.keeper.keep(
+            _GUID,
+            _request(
+                "big", payload={"image": "x" * WAITING_SQL_CHANGE_MAX_PAYLOAD_BYTES}
+            ),
+            (),
+        )
+        self.journal.broken = True
+        self.keeper.keep(_GUID, _request("op-2", "1002"), ())
+        for names, in_file in (
+            ((), True),
+            (("op-1",), True),
+            (("big",), False),
+            (("op-2",), False),
+            (("op-1", "op-2"), False),
+            (("never kept",), False),
+        ):
+            with self.subTest(names=names):
+                self.assertIs(
+                    self.keeper.are_in_file(_DATABASE, {_id(name) for name in names}),
+                    in_file,
+                )
+        self.assertFalse(self.keeper.are_in_file("sql:other", {_id("op-1")}))
 
     def test_the_kept_versions_follow_own_saves(self):
         follows = [

@@ -277,27 +277,29 @@ class OwnCompletionDuringEditTests(unittest.TestCase):
         self.assertEqual(harness.shown().position, moved.position)
         self.assertEqual(harness.retries, [])
 
-    def test_a_plan_with_other_hidden_layers_does_not_count_as_shown(self):
-        harness = _Harness(self, annotations=[_annotation(ANNOTATION_TYPE_TEXT)])
-        moved = harness.move_on_plan("42", 10.0)
-        harness.save(moved)
-        harness.plan._selected_uids = {"42"}
-        self.assertTrue(harness.plan._begin_text_annotation_edit("42"))
-        calls = []
-        shows = harness.plan.shows_overlay_state
-
-        def recorded(*args, **kwargs):
-            calls.append((args, kwargs))
-            return shows(*args, **kwargs)
-
-        harness.plan.shows_overlay_state = recorded
-        results, _barrier = harness.request(annotations=[moved])
-        harness.deliver()
-        self.assertEqual(results, [True])
-        args, kwargs = calls[0]
-        self.assertTrue(shows(*args, **kwargs))
-        hidden = {**kwargs, "hidden_layer_uids": {"layer-not-hidden-here"}}
-        self.assertFalse(shows(*args, **hidden))
+    def test_only_a_plan_with_the_same_layers_and_colors_counts_as_shown(self):
+        for change, told in (("none", [True]), ("layer", []), ("color", [])):
+            with self.subTest(change=change):
+                harness = _Harness(
+                    self, annotations=[_annotation(ANNOTATION_TYPE_TEXT)]
+                )
+                colors = {"c1": "#ff0000"}
+                harness.viewer._color_service.get_color_mapping = (
+                    lambda *_args, colors=colors: ({}, dict(colors))
+                )
+                harness.data.hidden_layers.add("layer-1")
+                harness.viewer.update_plan_view(harness.data.page.uid)
+                moved = harness.move_on_plan("42", 10.0)
+                harness.save(moved)
+                harness.plan._selected_uids = {"42"}
+                self.assertTrue(harness.plan._begin_text_annotation_edit("42"))
+                if change == "layer":
+                    harness.data.hidden_layers.add("layer-2")
+                elif change == "color":
+                    colors["c1"] = "#00ff00"
+                results, _barrier = harness.request(annotations=[moved])
+                harness.deliver()
+                self.assertEqual(results, told)
 
     def test_held_drag_confirms_own_move_for_every_kind(self):
         # Failed first for every kind: the drag still held refused the projection.

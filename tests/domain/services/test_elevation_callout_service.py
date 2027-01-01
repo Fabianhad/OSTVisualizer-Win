@@ -62,10 +62,12 @@ class ElevationCalloutResolverTests(unittest.TestCase):
             ),
             (
                 "rounding",
-                _elevation_support__area_condition(round_quantity=True, round_up=1.0),
+                _elevation_support__area_condition(
+                    round_quantity=True, round_up=46656.0
+                ),
                 _elevation_support__area_takeoff(),
                 [],
-                "5.14 CY",
+                "6.00 CY",
             ),
             (
                 "negative",

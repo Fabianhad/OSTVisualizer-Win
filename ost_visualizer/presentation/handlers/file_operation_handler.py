@@ -157,6 +157,7 @@ class FileOperationHandler:
         self._maintenance_active = False
         self._sql_creation_active = False
         self._file_operation_serial = 0
+        self._unloading_without_reload: set[str] = set()
 
     def open_files(self) -> None:
         if self._file_operation_pending:
@@ -500,7 +501,7 @@ class FileOperationHandler:
         operation_token = self._begin_pending_file_operation()
         for database_id in drain_ids:
             try:
-                self._sql_collaboration.drain_database_mutations_async(
+                self._drain_before_unload(
                     database_id,
                     lambda success, message, current=database_id: complete(
                         current, success, message
@@ -899,6 +900,19 @@ class FileOperationHandler:
 
     def _saves_settled_before_unload(self, entry: FileEntry) -> bool:
         locator = entry.runtime_locator
+        self._unloading_without_reload.discard(locator)
+        if (
+            entry.backend == DatabaseBackend.SQL_SERVER
+            and self._close_guard.changes_waiting_for_a_reload(locator)
+        ):
+            if not self._close_guard.confirm_unload_without_reload(
+                self.window, entry.descriptor.display_name, locator
+            ):
+                return False
+            self._unloading_without_reload.add(locator)
+            self._sql_collaboration.withdraw_waiting_writes_once_unloaded(locator)
+            self._deferred_persistence.hold_until_unloaded(locator)
+            return True
         if self._submit_delayed_saves(locator):
             return True
         if not self._close_guard.confirm_unload_without_settings(
@@ -909,6 +923,15 @@ class FileOperationHandler:
             return False
         self._deferred_persistence.hold_until_unloaded(locator)
         return True
+
+    def _drain_before_unload(self, database_id: str, callback) -> None:
+        if (
+            database_id in self._unloading_without_reload
+            and self._close_guard.changes_waiting_for_a_reload(database_id)
+        ):
+            callback(True, "")
+            return
+        self._sql_collaboration.drain_database_mutations_async(database_id, callback)
 
     def _submit_delayed_saves(self, locator: str) -> bool:
         if not self._deferred_persistence.flush_for_file(locator):
@@ -1071,7 +1094,7 @@ class FileOperationHandler:
             if is_sql:
                 operation_token = self._begin_pending_file_operation()
                 try:
-                    self._sql_collaboration.drain_database_mutations_async(
+                    self._drain_before_unload(
                         selected_entry.database_id,
                         lambda success, message: self._complete_sql_file_unload(
                             file_path,

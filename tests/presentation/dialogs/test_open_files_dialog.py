@@ -713,7 +713,7 @@ class OpenFilesTableTests(unittest.TestCase):
             working_directory_service,
             **options,
         )
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(delete, dialog)
         self.addCleanup(dialog.cleanup)
         dialog.show()
         return dialog
@@ -1114,7 +1114,7 @@ class OpenFilesMaintenanceTests(unittest.TestCase):
             None,
             maintenance_allowed_fn=allowed,
         )
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(delete, dialog)
         self.addCleanup(dialog.cleanup)
         dialog.show()
         return dialog

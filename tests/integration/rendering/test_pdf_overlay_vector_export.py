@@ -25,6 +25,7 @@ from ost_visualizer.domain.services.coordinate_transformation_service import (
 from ost_visualizer.presentation import texts
 from ost_visualizer.presentation.utils.image_show_mode import (
     SHOW_BOTH,
+    SHOW_ORIGINAL,
     SHOW_OVERLAY,
 )
 from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
@@ -682,6 +683,29 @@ class OverlayExportFailureTests(_OverlayExportCase):
             ),
         )
         self.assertEqual(_image_count(self.output), 1)
+
+    def test_the_notice_names_each_page_that_became_a_picture_and_no_other(self):
+        exporter = _exporter()
+        exporter._writer = _FailLayeredMerge(exporter._writer)
+        with self.assertLogs(_LOGGER_NAME, level="WARNING"):
+            result = self.export(
+                _page(self.base, self.overlay),
+                _page(
+                    self.base, self.overlay, uid="page-2", name="A2", show=SHOW_ORIGINAL
+                ),
+                _page(self.base, self.overlay, uid="page-3", name="Sheet A3"),
+                exporter=exporter,
+            )
+        self.assertEqual(result.page_count, 3)
+        notice = (
+            texts.PDF_EXPORTER_MESSAGE_PAGE_WAS_EXPORTED_AS_A_PICTURE_BECAUSE_OVERLAY
+        )
+        self.assertEqual(
+            result.warnings,
+            tuple(notice.format(page_name=name) for name in ("Sheet A1", "Sheet A3")),
+        )
+        self.assertIn("Page Sheet A1 ", result.warnings[0])
+        self.assertEqual(_image_count(self.output), 2)
 
     def test_an_overlay_alone_keeps_its_stored_size_in_the_picture_too(self):
         _write_pdf(self.base, 416, 312, _BASE_CONTENT)

@@ -1,5 +1,6 @@
 import os
 import unittest
+from dataclasses import replace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtTest
@@ -72,11 +73,20 @@ class PanSidebarFollowsOnlyTheMainViewTests(ViewportHarness):
         self.assert_same_viewport(side_before, self.viewport_of(self.side), "detached")
 
     def test_switching_the_detached_window_page_does_not_refresh_the_thumbnail(self):
-        renders = self.sidebar.thumbnail_render_count
-        self.side.page_cleared.emit()
+        thumbnail = self.sidebar.thumbnail()
+        self.side.clear()
+        self.side.load_page(
+            replace(self.data.page, uid="another-page"),
+            [],
+            {},
+            {},
+            bid_ref=self.bid_ref,
+        )
+        self._wait_for_pages_loaded()
         self.app.processEvents()
         self.sidebar.flush_scheduled_refresh()
-        self.assertEqual(self.sidebar.thumbnail_render_count, renders)
+        self.assertEqual(self.side.current_page_uid, "another-page")
+        self.assertIs(self.sidebar.thumbnail(), thumbnail)
         self.assertTrue(self.sidebar.has_page)
 
 

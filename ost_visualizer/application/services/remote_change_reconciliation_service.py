@@ -382,6 +382,9 @@ class RemoteChangeReconciliationService:
                 ),
             )
 
+    def forget_damaged_shared_rows(self, database_id: str) -> None:
+        self._named_shared_rows.pop(database_id, None)
+
     def _keep_pages_of_damaged_bids(
         self, hydrated: HydratedDatabaseChangeBatch
     ) -> None:

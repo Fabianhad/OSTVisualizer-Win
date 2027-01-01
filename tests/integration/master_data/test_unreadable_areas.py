@@ -148,6 +148,14 @@ class AreasOfAnOpenBidTests(PanelsOfABidTestCase):
         self.assertEqual(self.open_bid("7"), [])
         self.assert_on()
 
+    def test_a_closed_bid_leaves_no_notice_in_the_area_box(self):
+        with self.failing("BidAreas"):
+            self.open_bid()
+        self.assert_off()
+        self.coordinator._reset_takeoff_workspace_state()
+        self.assertEqual(self.bar.area_combo.currentText(), "")
+        self.assertEqual(self.overflow.area_combo.placeholderText(), "")
+
     def test_areas_that_are_unreadable_at_a_later_reload_are_told(self):
         self.assertEqual(self.open_bid(), [])
         with self.failing("BidAreas"):

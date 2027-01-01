@@ -120,6 +120,40 @@ class PageLoadStrategyTests(unittest.TestCase):
         self.assertTrue(strategy.needs_async_loading)
         self.assertEqual(size_provider.calls, [("slow.pdf", 0)])
 
+    def test_an_overlay_alone_gets_the_page_of_a_pdf_drawing_without_a_stored_size(
+        self,
+    ):
+        size_provider = FakePageSizeProvider(
+            {
+                ("page.pdf", 0): (3024.0, 2160.0),
+                ("page.tif", 0): (3024.0, 2160.0),
+                ("overlay.pdf", 0): (1728.0, 1296.0),
+            }
+        )
+        for image_path, shown in (("page.pdf", True), ("page.tif", False)):
+            with self.subTest(image_path=image_path):
+                strategy = PageLoadStrategyService(
+                    size_provider
+                ).determine_load_strategy(
+                    self._page(
+                        "p1",
+                        image_path=image_path,
+                        overlay_image_path="overlay.pdf",
+                        image_show_mode=1,
+                        width_pts=0.0,
+                        height_pts=0.0,
+                    )
+                )
+                self.assertIs(strategy.show_canvas, shown)
+                if shown:
+                    self.assertEqual(
+                        (strategy.placeholder_width, strategy.placeholder_height),
+                        (
+                            3024.0 * INTERACTIVE_PDF_RENDER_SCALE,
+                            2160.0 * INTERACTIVE_PDF_RENDER_SCALE,
+                        ),
+                    )
+
     def test_overlay_only_raster_without_main_image_still_loads(self):
         strategy = PageLoadStrategyService(
             FakePageSizeProvider({("overlay.tif", 0): (1224.0, 1584.0)})

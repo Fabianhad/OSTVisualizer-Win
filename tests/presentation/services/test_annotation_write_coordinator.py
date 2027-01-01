@@ -889,9 +889,9 @@ class AnnotationWriteCoordinatorInsertSavedTests(unittest.TestCase):
                 for s in payload.annotation_specs
             ],
             [
-                ("p1", "namedview", "L-ann"),
-                ("p1", "hotlink", "L-ann"),
-                ("p1", "hotlink", "L-ann"),
+                ("p1", "namedview", ""),
+                ("p1", "hotlink", ""),
+                ("p1", "hotlink", ""),
             ],
         )
         # The batch's own Named View is remapped; the outside reference is kept.
@@ -974,7 +974,72 @@ class AnnotationWriteCoordinatorInsertSavedTests(unittest.TestCase):
         self.assertEqual(self.ctx.stored(), {})
         self.assertEqual(self.ctx.events, [])
 
-    def test_the_default_layer_is_part_of_the_submitted_restore(self):
+    def test_a_replaced_layer_is_shown_and_told_together_with_lost_percents(self):
+        self.ctx.data.set_bid_layer_visibility(self.ctx.model.bid_layers)
+        notices = []
+        self.ctx.bus.subscribe(
+            AppEvents.STATUS_NOTICE, lambda message, **_kw: notices.append(message)
+        )
+        one = (
+            '1 annotation was put on the layer "Annotation" because its own layer no '
+            "longer exists."
+        )
+        two = (
+            '2 annotations were put on the layer "Annotation" because their own '
+            "layers no longer exist."
+        )
+        bare = (
+            "1 annotation was restored without a layer because its own layer no "
+            "longer exists."
+        )
+        two_bare = (
+            "2 annotations were restored without a layer because their own layers no "
+            "longer exist."
+        )
+        percent = (
+            "1 percent complete entry was not restored because its labor activity, "
+            "or other data it belongs to, was deleted."
+        )
+        for layers, percents, message in (
+            (("L-ann", None), 0, one),
+            (("L-ann", "L-ann"), 0, two),
+            (("", None), 0, bare),
+            (("", ""), 0, two_bare),
+            (("L-ann", None), 1, f"{percent} {one}"),
+            ((None, None), 1, percent),
+            ((None, None), 0, None),
+        ):
+            with self.subTest(layers=layers, percents=percents):
+                notices.clear()
+                saved = [
+                    replace(_rect(uid), layer_uid=uid if layer is not None else "L-ann")
+                    for uid, layer in zip(("a1", "a2"), layers, strict=True)
+                ]
+                result = self.committed([("rect/a1", "b1"), ("rect/a2", "b2")])
+                result = replace(
+                    result,
+                    authoritative_result=replace(
+                        result.authoritative_result,
+                        percents_left_out=percents,
+                        replaced_annotation_layers=tuple(
+                            (f"rect/{uid}", layer)
+                            for uid, layer in zip(("a1", "a2"), layers, strict=True)
+                            if layer is not None
+                        ),
+                    ),
+                )
+                restored = self.ctx.coordinator.insert_saved_annotations(
+                    BID, saved, execute_paste=self.execute(result)
+                )
+                self.assertEqual(notices, [message] if message else [])
+                shown = [self.ctx.stored()[(uid, "rect")] for uid in ("b1", "b2")]
+                for items in (restored, shown):
+                    self.assertEqual(
+                        [(item.layer_uid, item.stored_without_layer) for item in items],
+                        [("L-ann", layer == "") for layer in layers],
+                    )
+
+    def test_an_annotation_without_a_layer_is_submitted_without_one(self):
         submitted = []
 
         def execute_paste(_file_path, payload, **_kwargs):
@@ -984,9 +1049,15 @@ class AnnotationWriteCoordinatorInsertSavedTests(unittest.TestCase):
             )
 
         self.ctx.coordinator.insert_saved_annotations(
-            BID, [_link("link", "view")], execute_paste=execute_paste
+            BID,
+            [
+                _link("link", "view"),
+                replace(_rect("a1"), stored_without_layer=True),
+                _rect("a2"),
+            ],
+            execute_paste=execute_paste,
         )
-        self.assertEqual(submitted, ["L-ann"])
+        self.assertEqual(submitted, ["", "", "L-ann"])
 
     def test_restore_does_not_resolve_a_layer_for_already_layered_annotations(self):
         saved = [_rect("a1")]

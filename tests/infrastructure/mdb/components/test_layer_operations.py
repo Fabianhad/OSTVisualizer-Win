@@ -12,6 +12,7 @@ from typing import ClassVar
 import pyodbc
 
 import tests.helpers.mdb.schema_support as access
+from ost_visualizer.application.dtos.name_changed_error import NameChangedError
 from ost_visualizer.domain.entities.layer import (
     BUILT_IN_DEFAULT_LAYER_UIDS as DOMAIN_BUILT_IN_DEFAULT_LAYER_UIDS,
 )
@@ -505,13 +506,13 @@ class LayerOperationsPersistenceTests(_StrictTestCase):
         conn.execute("INSERT INTO Bids VALUES (7)")
         conn.execute(
             "CREATE TABLE BidLayers ("
-            "UID INTEGER, BidUID INTEGER, Show INTEGER, "
+            "UID INTEGER, BidUID INTEGER, Name TEXT, Show INTEGER, "
             "IsTemplate INTEGER, IsLocked INTEGER)"
         )
         layer_uids = list(range(1000, 1600))
         conn.executemany(
-            "INSERT INTO BidLayers VALUES (?, 7, -1, 0, 0)",
-            ((uid,) for uid in layer_uids),
+            "INSERT INTO BidLayers VALUES (?, 7, ?, -1, 0, 0)",
+            ((uid, f"L{uid}") for uid in layer_uids),
         )
         self.assertIsTrue(
             _ParameterLimitedSqliteOps(conn, max_parameters=55).update_all_layers_show(
@@ -685,6 +686,78 @@ class LayerShowAndNameSemanticsTests(_StrictTestCase):
         self.assertIsTrue(ops.update_layer_show("bid.mdb", "20", False))
         self.assertEqual(_layer_rows(conn, "UID, Show"), [(10, -1), (11, 0), (20, 0)])
 
+    def _layers_shown_as_one(self):
+        return _layer_db(
+            [
+                (10, 7, "walls ", 0, 1, 0, 0),
+                (11, 7, "Walls", 0, 2, 0, 0),
+                (12, 7, " WALLS", 0, 3, -1, -1),
+                (13, 7, "Walls 2", 0, 4, 0, 0),
+                (20, 8, "Walls", 0, 1, 0, 0),
+                (30, None, "Walls", 0, 1, -1, -1),
+            ]
+        )
+
+    def test_bid_layer_show_writes_every_layer_of_the_bid_shown_as_the_same_one(self):
+        conn = self._layers_shown_as_one()
+        ops = _SqliteMdbOps(conn)
+        for show, stored in ((True, -1), (False, 0)):
+            with self.subTest(show=show):
+                self.assertIsTrue(
+                    ops.update_layer_show("bid.mdb", "11", show, bid_uid="7")
+                )
+                self.assertEqual(
+                    _layer_rows(conn, "UID, Show"),
+                    [
+                        *((uid, stored) for uid in (10, 11, 12)),
+                        *((uid, 0) for uid in (13, 20, 30)),
+                    ],
+                )
+
+    def test_captured_bulk_show_writes_every_layer_shown_as_a_captured_one(self):
+        conn = self._layers_shown_as_one()
+        ops = _SqliteMdbOps(conn)
+        for show, stored in ((True, -1), (False, 0)):
+            with self.subTest(show=show):
+                self.assertIsTrue(
+                    ops.update_all_layers_show("bid.mdb", "7", show, ["30", "11"])
+                )
+                self.assertEqual(
+                    _layer_rows(conn, "UID, Show"),
+                    [
+                        *((uid, stored) for uid in (10, 11, 12)),
+                        *((uid, 0) for uid in (13, 20, 30)),
+                    ],
+                )
+
+    def test_bid_layer_show_leaves_another_bids_row_with_the_second_layers_uid(self):
+        conn = _layer_db(
+            [
+                (10, 7, "walls ", 0, 1, 0, 0),
+                (10, 8, "Doors", 0, 1, 0, 0),
+                (11, 7, "Walls", 0, 2, 0, 0),
+            ]
+        )
+        self.assertIsTrue(_SqliteMdbOps(conn).update_layer_show("bid.mdb", "11", True))
+        self.assertEqual(
+            _layer_rows(conn, "UID, BidUID, Show"),
+            [(10, 7, -1), (10, 8, 0), (11, 7, -1)],
+        )
+
+    def test_a_failed_write_of_the_second_layer_shown_as_one_is_not_hidden(self):
+        conn = self._layers_shown_as_one()
+        conn.execute(
+            "CREATE TRIGGER refuse BEFORE UPDATE ON BidLayers WHEN OLD.UID = 12 "
+            "BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        )
+        ops = _SqliteMdbOps(conn)
+        for change in (
+            lambda: ops.update_layer_show("bid.mdb", "11", True, bid_uid="7"),
+            lambda: ops.update_all_layers_show("bid.mdb", "7", True, ["11"]),
+        ):
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "refused"):
+                change()
+
     def test_bid_layer_show_rejects_missing_and_unowned_layers_without_writing(self):
         conn = _layer_db([(10, 7, "A", 0, 1, 0, 0), (30, None, "Shared", 0, 1, -1, -1)])
         ops = _SqliteMdbOps(conn)
@@ -764,6 +837,37 @@ class LayerShowAndNameSemanticsTests(_StrictTestCase):
         )
         self.assertIsTrue(_SqliteMdbOps(conn).update_layer_name("bid.mdb", "10", "X"))
         self.assertEqual(_layer_rows(conn, "UID, Name"), [(10, "X"), (11, "B")])
+
+    def test_a_rename_is_refused_when_the_stored_name_is_not_the_shown_one(self):
+        for rename, row in (
+            ("update_layer_name", (10, 7, "Birch", -1, 1, 0, 0)),
+            ("update_default_layer_name", (10, None, "Birch", -1, 1, -1, -1)),
+        ):
+            for shown in ("Wood", "birch", "Birch ", ""):
+                with self.subTest(rename, shown=shown):
+                    conn = _layer_db([row])
+                    write = getattr(_SqliteMdbOps(conn), rename)
+                    with self.assertRaises(NameChangedError) as refused:
+                        write("bid.mdb", "10", "Oak", shown)
+                    error = refused.exception
+                    self.assertEqual(
+                        (error.new_name, error.shown_name, error.stored_name),
+                        ("Oak", shown, "Birch"),
+                    )
+                    self.assertNotIn("Birch", str(error))
+                    self.assertEqual(_layer_rows(conn, "Name"), [("Birch",)])
+            for name, shown in (("Oak", "Birch"), ("Oak", None), ("Birch", "Wood")):
+                with self.subTest(rename, name=name, shown=shown):
+                    conn = _layer_db([row])
+                    write = getattr(_SqliteMdbOps(conn), rename)
+                    self.assertIsTrue(write("bid.mdb", "10", name, shown))
+                    self.assertEqual(_layer_rows(conn, "Name"), [(name,)])
+
+    def test_a_layer_without_a_name_is_renamed_from_its_empty_shown_name(self):
+        conn = _layer_db([(10, 7, None, -1, 1, 0, 0)])
+        ops = _SqliteMdbOps(conn)
+        self.assertIsTrue(ops.update_layer_name("bid.mdb", "10", "Oak", ""))
+        self.assertEqual(_layer_rows(conn, "Name"), [("Oak",)])
 
     def test_bid_layer_rename_rejects_duplicate_uid_and_unowned_layer(self):
         conn = _layer_db(
@@ -1370,7 +1474,9 @@ class BulkLayerVisibilitySemanticsTests(_StrictTestCase):
 
     def test_a_capture_of_exactly_one_chunk_is_validated_and_written_in_one_pass(self):
         size = BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE
-        conn = _layer_db([(uid, 7, "L", -1, uid, 0, 0) for uid in range(1, size + 3)])
+        conn = _layer_db(
+            [(uid, 7, f"L{uid}", -1, uid, 0, 0) for uid in range(1, size + 3)]
+        )
         ops = _ParameterLimitedSqliteOps(conn, max_parameters=size + 2)
         self.assertIsTrue(
             ops.update_all_layers_show(
@@ -1388,7 +1494,9 @@ class BulkLayerVisibilitySemanticsTests(_StrictTestCase):
         self,
     ):
         size = BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE
-        conn = _layer_db([(uid, 7, "L", -1, uid, 0, 0) for uid in range(1, size + 3)])
+        conn = _layer_db(
+            [(uid, 7, f"L{uid}", -1, uid, 0, 0) for uid in range(1, size + 3)]
+        )
         ops = _ParameterLimitedSqliteOps(conn, max_parameters=size + 2)
         self.assertIsTrue(
             ops.update_all_layers_show(
@@ -1928,8 +2036,10 @@ class BulkVisibilityPartialTemplateSchemaTests(_StrictTestCase):
             [(1, 0), (2, -1), (3, -1)],
         )
         conn = _layer_db(
-            [(1, 7, -1, 0), (2, None, -1, -1)],
-            columns="UID INTEGER, BidUID INTEGER, Show INTEGER, IsLocked INTEGER",
+            [(1, 7, "A", -1, 0), (2, None, "A", -1, -1)],
+            columns=(
+                "UID INTEGER, BidUID INTEGER, Name TEXT, Show INTEGER, IsLocked INTEGER"
+            ),
         )
         self.assertIs(
             _SqlLoggingOps(conn).update_all_layers_show("db", "7", False, ["1"]), True

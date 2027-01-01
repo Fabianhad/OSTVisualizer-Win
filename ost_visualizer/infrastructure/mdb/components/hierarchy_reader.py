@@ -124,6 +124,7 @@ class HierarchyReaderMixin:
                     schema.optional_column("Bids", "CopyTimeStamp", "NULL"),
                     schema.optional_column("Bids", "MeasureBase", "0"),
                     schema.optional_column("Bids", "TakeoffIncrements", "1"),
+                    schema.optional_column("Bids", "GUID", "NULL"),
                 ]
             )
             bid_order = schema.order_by_existing(
@@ -195,6 +196,7 @@ class HierarchyReaderMixin:
                 ),
                 copy_from_bid_no=int(bid_row.CopyFromBidNO or 0),
                 copy_timestamp=bid_row.CopyTimeStamp,
+                guid=decode_value(bid_row.GUID),
                 folders=folders,
                 pages_without_folder=pages_without_folder,
             )

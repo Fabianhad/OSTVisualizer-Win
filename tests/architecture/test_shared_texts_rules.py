@@ -65,6 +65,25 @@ class SharedTextsLayerTests(unittest.TestCase):
             ],
         )
 
+    def test_only_the_library_may_be_imported_beside_a_shared_module(self):
+        found = self.run_checks(
+            {
+                "shared/names.py": (
+                    "import re\n"
+                    "from typing import Any\n"
+                    "from . import texts\n"
+                    "from .texts import GREETING\n"
+                ),
+            }
+        )
+        self.assertEqual(
+            found,
+            [
+                ("shared module", "ost_visualizer/shared/names.py", 3),
+                ("shared module", "ost_visualizer/shared/names.py", 4),
+            ],
+        )
+
     def test_domain_may_import_the_shared_module_but_still_not_the_outer_layers(self):
         found = self.run_checks(
             {

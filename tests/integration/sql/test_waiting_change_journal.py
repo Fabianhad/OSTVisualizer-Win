@@ -42,6 +42,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     DatabaseMutationResult,
     ExpectedResourceVersion,
     MutationOutcomeStatus,
+    PendingMutationState,
     SynchronizationConflict,
     SynchronizationState,
 )
@@ -79,7 +80,12 @@ from ost_visualizer.infrastructure.persistence.repositories.json_waiting_sql_cha
     JsonWaitingSqlChangeJournal,
 )
 from ost_visualizer.infrastructure.sql import writer as sql_writer
+from ost_visualizer.infrastructure.sql.errors import sql_schema_mismatch
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
+from ost_visualizer.presentation.components.status_panel import StatusPanel
+from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
+    UIEventCoordinator,
+)
 from ost_visualizer.presentation.utils.qt_callback_bridge import QtCallbackBridge
 from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_ARE_WAITING_FOR_THE as WAITING_FOR_RECONNECT,
@@ -88,8 +94,11 @@ from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_CHANGED_AGAIN as CHANGED_AGAIN,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_NOT_SENT as NOT_SENT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR as NOT_READY,
-    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED as STOPPED_BEFORE_SENT,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CONNECTION_TO_THE_DATABASE_STOPPED as STOPPED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL as NOT_CONFIRMED,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_HAD_TO_BE_RELOADED_BEFORE as RELOADED,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_WAITING_CHANGES_ARE_ONLY_IN_MEMORY as ONLY_IN_MEMORY,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_YOUR_PERMISSION_TO_EDIT_THIS_DATABASE as PERMISSION_CHANGED,
     SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_DELETE as DELETE,
     SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_MOVE as MOVE,
     SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_TAKEOFF_CHANGE as TAKEOFF_CHANGE,
@@ -1250,6 +1259,59 @@ class WindowAnswersLateTests(_JournalBase):
         self.assert_saved_once(change)
 
 
+class CancelledForARealReasonTests(_JournalBase):
+    def second_after_a_failed_record(self, state):
+        first, second, _third = self.takeoffs
+        save = self.a.journal.save
+
+        def full(record):
+            if record.state == state:
+                raise OSError(28, "disk full")
+            save(record)
+
+        with patch.object(self.a.journal, "save", full):
+            self.edit(self.a, first, _FIRST_X)
+            behind = self.edit(self.a, second, _LATER_X)
+            self.rounds(count=4, skip=(self.b,))
+        return behind
+
+    def assert_cancelled(self, operation, reason):
+        self.assertEqual(
+            [(r.outcome_status, r.message) for r in operation.results],
+            [(MutationOutcomeStatus.CANCELLED_BEFORE_START, reason)],
+        )
+
+    def test_a_change_behind_a_full_disk_names_no_internal_record(self):
+        for state in (PendingMutationState.EXECUTING, PendingMutationState.PROJECTING):
+            with self.subTest(state=state.value):
+                self.doCleanups()
+                self.setUp()
+                self.assert_cancelled(self.second_after_a_failed_record(state), STOPPED)
+
+    def test_a_change_waiting_when_the_feed_cannot_be_read_names_no_internal_text(
+        self,
+    ):
+        for error, reason in (
+            (ValueError("SQL Change Tracking metadata is unavailable."), RELOADED),
+            (
+                sql_schema_mismatch("SQL change-feed metadata is missing."),
+                PERMISSION_CHANGED,
+            ),
+        ):
+            with self.subTest(type(error).__name__):
+                self.doCleanups()
+                self.setUp()
+                with patch.object(
+                    coordinator_module.SqlCollaborationCoordinator,
+                    "_process_mutation_requests",
+                    lambda *_args: None,
+                ):
+                    waiting = self.edit(self.a, self.takeoffs[0], _FIRST_X)
+                    self.a.store.arm("poll_changes", error)
+                    self.rounds(count=3, skip=(self.b,))
+                self.assert_cancelled(waiting, reason)
+
+
 class RefusalNotShownBeforeADropTests(_JournalBase):
     """2026-12-26: a waiting change was refused, but the connection dropped again
     before the window had shown the refusal."""
@@ -1339,24 +1401,34 @@ class ReconnectEndedForGoodTests(_TwoEditorsBase):
         self.assertEqual(self.a.pending.for_database(self.a.database_id), ())
 
     def test_changes_after_a_lost_permission_are_refused_at_once(self):
-        self.check_an_end(SynchronizationState.READ_ONLY, None)
+        self.check_an_end(
+            SynchronizationState.READ_ONLY,
+            None,
+            "Your permission to edit this database or its structure changed.",
+        )
 
     def test_changes_after_a_needed_sign_in_are_refused_at_once(self):
         self.check_an_end(
             SynchronizationState.CREDENTIAL_REQUIRED,
             DatabaseCatalogError("Sign in again.", credential_required=True),
+            "Sign in again.",
         )
 
     def test_changes_after_an_expired_session_are_refused_at_once(self):
         self.check_an_end(
             SynchronizationState.DISCONNECTED,
             DatabaseCatalogError("Session expired.", session_expired=True),
+            "Session expired.",
         )
 
     def test_changes_after_an_unexpected_error_are_refused_at_once(self):
-        self.check_an_end(SynchronizationState.DISCONNECTED, RuntimeError("unexpected"))
+        self.check_an_end(
+            SynchronizationState.DISCONNECTED,
+            RuntimeError("unexpected"),
+            "The connection to the database stopped after an unexpected error.",
+        )
 
-    def check_an_end(self, state, failure):
+    def check_an_end(self, state, failure, reason):
         first, second, third = self.takeoffs
         rows = self.model.database.rows
         before = copy.deepcopy([rows[("takeoff", uid)] for uid in self.takeoffs])
@@ -1364,7 +1436,7 @@ class ReconnectEndedForGoodTests(_TwoEditorsBase):
         self.assertEqual(self.a.state(), state)
         self.assertEqual(
             [(r.outcome_status, r.message) for r in waited.results],
-            [(MutationOutcomeStatus.CANCELLED_BEFORE_START, STOPPED_BEFORE_SENT)],
+            [(MutationOutcomeStatus.CANCELLED_BEFORE_START, reason)],
         )
         self.assert_nothing_waits()
         for change in (
@@ -2607,6 +2679,8 @@ class OwnEarlierSaveTests(_TwoEditorsBase):
             self.assertAlmostEqual(sum(waits), 0.24)
         self.assertEqual(len(logs.records), 1)
         self.assertEqual(self.outcomes(*edits), [[]] * 4)
+        self.assertEqual(self.a.notices, [ONLY_IN_MEMORY])
+        self.a.notices.clear()
         self.a.store.go_offline(0)
         self.assert_saved(*edits)
 
@@ -3369,7 +3443,7 @@ class JournalInUseTests(_JournalBase):
         self.settled()
         self.assertEqual(self.x(third), 3.0)
         self.assert_sent_once(*saved, *kept)
-        self.assertEqual(self.a.notices, [self.NOT_LOADED])
+        self.assertEqual(self.a.notices, [self.NOT_LOADED, ONLY_IN_MEMORY])
         self.assert_untouched()
         self.model.crash(self.a, self.folder)
         self.a = self.start("A3")
@@ -3700,6 +3774,360 @@ class JournalInUseTests(_JournalBase):
         (aside,) = self.folder.iterdir()
         self.assertIn(".unreadable-", aside.name)
         self.assertEqual(aside.read_bytes(), self.original)
+
+
+class _FullDiskJournal(JsonWaitingSqlChangeJournal):
+    full = True
+
+    def save(self, journal):
+        if self.full:
+            raise OSError(28, "disk full")
+        super().save(journal)
+
+
+class ChangesOnlyInMemoryTests(_JournalBase):
+    """Owner answer 108 of 2026-12-24: a waiting change that is not in the file
+    of waiting changes was only logged. The person is warned once per drop."""
+
+    def setUp(self):
+        super().setUp()
+        self.model.crash(self.a, self.folder)
+        self.disk = _FullDiskJournal(self.folder)
+        self.a = self.start("A1", journal=self.disk)
+
+    def reconnect(self):
+        self.a.store.go_offline(0)
+        self.assertTrue(self.model.settle())
+
+    def test_a_drop_whose_changes_cannot_be_written_warns_once(self):
+        first, second, third = self.takeoffs
+        self.waiting((first, _FIRST_X), (second, _LATER_X))
+        self.assertEqual(self.a.notices, [ONLY_IN_MEMORY])
+        self.edit(self.a, third, _THIRD_X)
+        self.rounds(count=3, skip=(self.b,))
+        self.assertEqual(self.a.notices, [ONLY_IN_MEMORY])
+        self.reconnect()
+        self.assertEqual(
+            [self.x(uid) for uid in self.takeoffs], [_FIRST_X, _LATER_X, _THIRD_X]
+        )
+        self.assertEqual(self.a.notices, [ONLY_IN_MEMORY])
+
+    def test_the_next_drop_warns_again(self):
+        first, second, _third = self.takeoffs
+        self.waiting((first, _FIRST_X))
+        self.reconnect()
+        self.waiting((second, _LATER_X))
+        self.assertEqual(self.a.notices, [ONLY_IN_MEMORY] * 2)
+
+    def test_a_change_queued_before_the_drop_warns_as_well(self):
+        first, _second, _third = self.takeoffs
+        with patch.object(
+            coordinator_module.SqlCollaborationCoordinator,
+            "_process_mutation_requests",
+            lambda *_args: None,
+        ):
+            self.edit(self.a, first, _FIRST_X)
+            self.assertEqual(self.a.notices, [])
+            self.waiting()
+        self.assertEqual(self.a.notices, [ONLY_IN_MEMORY])
+
+    def test_a_drop_without_changes_or_with_changes_in_the_file_says_nothing(self):
+        first, _second, _third = self.takeoffs
+        self.waiting()
+        self.assertEqual(self.a.notices, [])
+        self.reconnect()
+        self.disk.full = False
+        self.waiting((first, _FIRST_X))
+        self.assertEqual(self.a.notices, [])
+
+    def test_changes_written_with_a_later_one_are_not_warned_about_again(self):
+        first, second, _third = self.takeoffs
+        self.waiting((first, _FIRST_X))
+        self.disk.full = False
+        self.edit(self.a, second, _LATER_X)
+        self.assertEqual(len(self.journaled()), 2)
+        self.assertEqual(self.a.notices, [ONLY_IN_MEMORY])
+
+    def test_a_change_past_the_limit_warns(self):
+        first, second, third = self.takeoffs
+        self.disk.full = False
+        with patch.object(
+            waiting_sql_change_keeper, "WAITING_SQL_CHANGES_MAX_COUNT", 2
+        ):
+            self.waiting((first, _FIRST_X), (second, _LATER_X))
+            self.assertEqual(self.a.notices, [])
+            self.edit(self.a, third, _THIRD_X)
+            self.edit(self.a, third, _SECRET_X)
+        self.assertEqual(len(self.journaled()), 2)
+        self.assertEqual(self.a.notices, [ONLY_IN_MEMORY])
+        self.assert_no_payload_logged()
+
+    def test_a_change_too_large_for_the_file_warns(self):
+        first, second, _third = self.takeoffs
+        self.disk.full = False
+        with patch.object(
+            waiting_sql_change_keeper, "WAITING_SQL_CHANGE_MAX_PAYLOAD_BYTES", 50
+        ):
+            self.waiting((first, _FIRST_X))
+        [change] = self.journaled()
+        self.assertIsNone(change.payload)
+        self.assertEqual(self.a.notices, [ONLY_IN_MEMORY])
+        self.edit(self.a, second, _LATER_X)
+        self.reconnect()
+        self.assertEqual((self.x(first), self.x(second)), (_FIRST_X, _LATER_X))
+        self.assertEqual(self.a.notices, [ONLY_IN_MEMORY])
+
+    def test_the_question_while_closing_is_not_doubled(self):
+        first, second, _third = self.takeoffs
+        drained = []
+        with patch.object(
+            coordinator_module.SqlCollaborationCoordinator,
+            "_process_mutation_requests",
+            lambda *_args: None,
+        ):
+            self.edit(self.a, first, _FIRST_X)
+            self.a.coordinator.drain_all_mutations_async(
+                lambda *result: drained.append(result)
+            )
+            self.waiting()
+        self.assertEqual(drained, [(False, WAITING_FOR_RECONNECT)])
+        self.assertEqual(self.a.notices, [])
+        self.a.coordinator.abandon_close_drain()
+        self.edit(self.a, second, _LATER_X)
+        self.assertEqual(self.a.notices, [ONLY_IN_MEMORY])
+
+    def test_the_warning_comes_after_the_locks_are_free(self):
+        first, _second, _third = self.takeoffs
+        coordinator = self.a.coordinator
+        free = []
+        self.waiting()
+        self.a.events.subscribe(
+            AppEvents.STATUS_NOTICE,
+            lambda **_payload: free.append(
+                not coordinator._lock.locked() and not self.a.runtime().lock.locked()
+            ),
+        )
+        with patch.object(
+            coordinator._dispatcher,
+            "dispatch",
+            lambda callback, payload: callback(payload),
+        ):
+            self.edit(self.a, first, _FIRST_X)
+        self.assertEqual(free, [True])
+
+    def test_a_connection_that_returns_during_the_write_needs_no_warning(self):
+        first, _second, _third = self.takeoffs
+        self.waiting()
+        runtime = self.a.runtime()
+
+        def returns_meanwhile(_journal):
+            self.a.coordinator._clear_kept_writes(runtime)
+            raise OSError(28, "disk full")
+
+        with patch.object(self.disk, "save", returns_meanwhile):
+            self.edit(self.a, first, _FIRST_X)
+        self.a.pump()
+        self.assertEqual(self.a.notices, [])
+        self.assertFalse(runtime.only_in_memory_told)
+
+    def test_each_database_has_its_own_warning(self):
+        first, second, _third = self.takeoffs
+        coordinator = self.a.coordinator
+        other = DatabaseDescriptor.for_sql_server(
+            SqlServerDatabaseLocation(server="model-server", database="SECOND"),
+            schema_version=SQL_SCHEMA_V1.version,
+        )
+        coordinator._registry.register(other)
+        runtime = coordinator_module._DatabaseRuntime(
+            other.database_id, 99, drop_started_at=self.model.clock.monotonic()
+        )
+        coordinator._runtimes[other.database_id] = runtime
+        self.addCleanup(coordinator._runtimes.pop, other.database_id, None)
+        self.waiting((first, _FIRST_X))
+        self.assertEqual(self.a.notices, [ONLY_IN_MEMORY])
+        with patch.object(self.a, "database_id", other.database_id):
+            for x in (_LATER_X, _THIRD_X):
+                self.edit(self.a, second, x)
+        self.a.pump()
+        self.assertEqual(self.a.notices, [ONLY_IN_MEMORY] * 2)
+
+
+class HiddenWaitingNoticeTests(_JournalBase):
+    """Owner answer 308 of 2026-12-28: a more important status hid the notices
+    about waiting changes for good. Each is shown once when that status is
+    gone, if it is still true."""
+
+    NOT_LOADED = JournalInUseTests.NOT_LOADED
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        super().setUp()
+        waits = patch.object(
+            json_repository_base,
+            "_SQL_JOURNAL_WAITS",
+            json_repository_base._SharedWaits(),
+        )
+        waits.start()
+        self.addCleanup(waits.stop)
+        self.panel = StatusPanel()
+        self.addCleanup(self.panel.deleteLater)
+        self.shown = []
+        label = self.panel.plan_edit_notice_label
+        set_text = label.setText
+        label.setText = lambda text: (text and self.shown.append(text), set_text(text))
+        self.panel.set_collaboration_state("reconciliation_required", "Reload.")
+
+    def start_with_panel(self, name, journal=None):
+        ui = UIEventCoordinator.__new__(UIEventCoordinator)
+        ui._status_panel = self.panel
+        client = self.start(name, journal=journal)
+        client.events.subscribe(AppEvents.STATUS_NOTICE, ui._on_status_notice)
+        return client
+
+    def hide_the_file_notice(self):
+        self.waiting((self.takeoffs[0], _FIRST_X))
+        self.model.crash(self.a, self.folder)
+        self.program = OtherProgram(self.journal_path())
+        self.addCleanup(self.program.let_go)
+        self.a = self.start_with_panel("A2")
+        self.rounds(count=10)
+        self.assertEqual(self.a.notices, [self.NOT_LOADED])
+        self.assertEqual(self.shown, [])
+
+    def hide_the_memory_notice(self):
+        self.model.crash(self.a, self.folder)
+        self.disk = _FullDiskJournal(self.folder)
+        self.a = self.start_with_panel("A2", journal=self.disk)
+        [self.operation] = self.waiting((self.takeoffs[0], _FIRST_X))
+        self.assertEqual(self.a.notices, [ONLY_IN_MEMORY])
+        self.assertEqual(self.shown, [])
+
+    def turns(self, count=3):
+        for _turn in range(count):
+            self.panel._lock_refusal_notice_timer.timeout.emit()
+
+    def status_gone(self):
+        self.panel.set_collaboration_state("healthy")
+        self.turns()
+        self.panel.set_collaboration_state("reconciliation_required", "Reload.")
+        self.panel.set_collaboration_state("healthy")
+        self.turns()
+
+    def cancel_the_change(self):
+        [pending] = self.a.coordinator._pending_mutations.for_database(
+            self.a.database_id
+        )
+        self.a.coordinator.cancel_queued_mutation(
+            self.a.database_id, pending.request.operation_id
+        )
+
+    def close_the_database(self):
+        stopped = threading.Event()
+        self.a.free()
+        self.a.coordinator.stop_database_async(
+            self.a.database_id, callback=lambda *_result: stopped.set()
+        )
+        self.assertTrue(self.a.dispatcher.pump_until(stopped.is_set, 10))
+
+    def test_the_notice_of_a_held_file_is_shown_once_when_the_status_is_gone(self):
+        self.hide_the_file_notice()
+        self.status_gone()
+        self.assertEqual(self.shown, [self.NOT_LOADED])
+
+    def test_the_notice_of_changes_only_in_memory_is_shown_once_as_well(self):
+        self.hide_the_memory_notice()
+        self.status_gone()
+        self.assertEqual(self.shown, [ONLY_IN_MEMORY])
+
+    def test_a_notice_cut_off_by_a_needed_reload_is_shown_after_it(self):
+        for state in ("reconciliation_required", "uncertain"):
+            for still_waiting in (True, False):
+                with self.subTest(state, still_waiting=still_waiting):
+                    self.doCleanups()
+                    self.setUp()
+                    self.panel.set_collaboration_state("connecting", "Connecting.")
+                    self.model.crash(self.a, self.folder)
+                    self.a = self.start_with_panel(
+                        "A2", journal=_FullDiskJournal(self.folder)
+                    )
+                    self.waiting((self.takeoffs[0], _FIRST_X))
+                    self.assertEqual(self.shown, [ONLY_IN_MEMORY])
+                    self.shown.clear()
+                    if state == "uncertain":
+                        self.panel.set_collaboration_mutation_state(state, 1, "Unknown")
+                    else:
+                        self.panel.set_collaboration_state(state, "Reload.")
+                    self.assertTrue(self.panel.plan_edit_notice_label.isHidden())
+                    if not still_waiting:
+                        self.cancel_the_change()
+                    self.panel.set_collaboration_mutation_state("", 0)
+                    self.status_gone()
+                    self.assertEqual(
+                        self.shown, [ONLY_IN_MEMORY] if still_waiting else []
+                    )
+
+    def test_a_change_past_a_limit_is_still_only_in_memory(self):
+        for limit, size in (
+            ("WAITING_SQL_CHANGES_MAX_COUNT", 1),
+            ("WAITING_SQL_CHANGE_MAX_PAYLOAD_BYTES", 1),
+        ):
+            with self.subTest(limit):
+                self.doCleanups()
+                self.setUp()
+                first, second, _third = self.takeoffs
+                self.model.crash(self.a, self.folder)
+                self.a = self.start_with_panel("A2")
+                with patch.object(waiting_sql_change_keeper, limit, size):
+                    self.waiting((first, _FIRST_X), (second, _LATER_X))
+                self.status_gone()
+                self.assertEqual(self.shown, [ONLY_IN_MEMORY])
+
+    def test_two_hidden_notices_are_both_shown(self):
+        self.hide_the_file_notice()
+        self.waiting((self.takeoffs[1], _LATER_X))
+        self.assertEqual(self.a.notices, [self.NOT_LOADED, ONLY_IN_MEMORY])
+        self.status_gone()
+        self.assertEqual(self.shown, [self.NOT_LOADED, ONLY_IN_MEMORY])
+
+    def test_a_notice_that_is_no_longer_true_is_not_shown(self):
+        first, second, third = self.takeoffs
+
+        def load_the_file():
+            self.program.let_go()
+            self.edit(self.a, third, _THIRD_X)
+            self.assertTrue(self.rounds(lambda: self.x(first) == _FIRST_X))
+
+        def reconnect():
+            self.a.store.go_offline(0)
+            self.assertTrue(self.model.settle())
+
+        def save_to_the_file():
+            self.disk.full = False
+            self.edit(self.a, second, _LATER_X)
+
+        def settle_before_the_drop_is_over():
+            self.a.coordinator._finish_pending(self.operation.operation_id)
+
+        for hide, end in (
+            (self.hide_the_file_notice, load_the_file),
+            (self.hide_the_file_notice, self.close_the_database),
+            (self.hide_the_memory_notice, reconnect),
+            (self.hide_the_memory_notice, save_to_the_file),
+            (self.hide_the_memory_notice, self.cancel_the_change),
+            (self.hide_the_memory_notice, settle_before_the_drop_is_over),
+            (self.hide_the_memory_notice, self.close_the_database),
+        ):
+            with self.subTest(hide.__name__, end=end.__name__):
+                self.doCleanups()
+                self.setUp()
+                first, second, third = self.takeoffs
+                hide()
+                end()
+                self.status_gone()
+                self.assertEqual(self.shown, [])
 
 
 _HUNT_SEEDS = 120
