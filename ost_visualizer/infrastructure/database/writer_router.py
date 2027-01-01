@@ -456,7 +456,6 @@ class DatabaseProjectWriter(SqlProjectWriter):
 
 class _AccessMutationRecorder:
     def __init__(self, known_entries: tuple[KnownEntry, ...]) -> None:
-        # A change of part of a bid can rename it, so a named bid is read again too.
         self._written_entries = {
             (entry.resource_type, entry.uid): None
             for entry in known_entries

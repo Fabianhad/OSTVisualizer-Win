@@ -87,7 +87,7 @@ from .components.progress_dialog import ProgressDialog, ProgressReporter
 from .config import (
     DEFAULT_WINDOW_HEIGHT,
     DEFAULT_WINDOW_WIDTH,
-    MAIN_MARGINS,
+    NO_MARGINS,
     NO_SPACING,
     TAB_INDEX_SUMMARY,
     TAB_INDEX_TAKEOFF,
@@ -563,7 +563,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _install_central_widget(self, components) -> None:
         container = QtWidgets.QWidget()
         container_layout = QtWidgets.QVBoxLayout(container)
-        container_layout.setContentsMargins(*MAIN_MARGINS)
+        container_layout.setContentsMargins(*NO_MARGINS)
         container_layout.setSpacing(NO_SPACING)
         container_layout.addWidget(components.central_widget)
         container_layout.addWidget(components.status_panel)

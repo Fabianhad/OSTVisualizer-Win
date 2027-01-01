@@ -124,7 +124,7 @@ from ost_visualizer.presentation.components.condition_summary import ConditionSu
 from ost_visualizer.presentation.components.dock_host import DockHost
 from ost_visualizer.presentation.components.status_panel import StatusPanel
 from ost_visualizer.presentation.config import (
-    MAIN_MARGINS,
+    NO_MARGINS,
     NO_SPACING,
     TAB_INDEX_PROJECTS,
     TAB_INDEX_SUMMARY,
@@ -9350,9 +9350,13 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
     def test_the_central_widget_stacks_the_workspace_above_the_status_panel(self):
         window = self.window
         layout = window.centralWidget().layout()
-        self.assertEqual(layout.contentsMargins(), QtCore.QMargins(*MAIN_MARGINS))
+        self.assertEqual(layout.contentsMargins(), QtCore.QMargins(*NO_MARGINS))
         self.assertEqual(layout.spacing(), NO_SPACING)
         self.assertEqual(layout.count(), 2)
+        workspace_layout = layout.itemAt(0).widget().layout()
+        self.assertEqual(
+            workspace_layout.contentsMargins(), QtCore.QMargins(*NO_MARGINS)
+        )
         self.assertIs(layout.itemAt(1).widget(), window.status_panel)
 
     def test_select_all_and_status_bar_actions_carry_their_labels(self):

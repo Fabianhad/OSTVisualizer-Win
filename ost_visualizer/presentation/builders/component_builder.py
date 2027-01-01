@@ -59,7 +59,6 @@ from ..components.viewer_cursors import (
 from ..config import (
     COMPACT_SPACING,
     DEFAULT_ICON_SIZE,
-    INLINE_MARGINS,
     NO_MARGINS,
     NO_SPACING,
     PAN_SIDEBAR_DEFAULT_HEIGHT,
@@ -415,7 +414,7 @@ class ComponentBuilder:
     def _build_projects_tab(self, parts: _ComponentBuildState) -> None:
         parts.central_widget = QtWidgets.QWidget()
         parts.central_layout = QtWidgets.QVBoxLayout(parts.central_widget)
-        parts.central_layout.setContentsMargins(*INLINE_MARGINS)
+        parts.central_layout.setContentsMargins(*NO_MARGINS)
         parts.central_layout.setSpacing(NO_SPACING)
         parts.tab_widget = QtWidgets.QTabWidget(parts.central_widget)
         parts.tab_widget.setDocumentMode(True)

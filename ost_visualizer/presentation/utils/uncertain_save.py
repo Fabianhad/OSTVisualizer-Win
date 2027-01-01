@@ -69,7 +69,6 @@ _recovered_error: contextvars.ContextVar[SaveNeedsReloadError | None] = (
 
 @contextmanager
 def recovering_from(error: SaveNeedsReloadError):
-    """Let the recovery name the reason, however many callers lie between."""
     token = _recovered_error.set(error)
     try:
         yield

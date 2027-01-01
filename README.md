@@ -6,7 +6,7 @@ Built for estimators and construction teams who work with OST project files dail
 
 **[Download](https://fabianhad.com/ost3d/download)** | **[Commercial License](https://fabianhad.com/ost3d/download)** | **[Release Notes](https://fabianhad.com/ost3d/release-notes)**
 
-[![Version](https://img.shields.io/badge/version-1.5.0-blue)](https://fabianhad.com/ost3d/download)
+[![Version](https://img.shields.io/badge/version-1.5.1-blue)](https://fabianhad.com/ost3d/download)
 [![License: Elastic-2.0](https://img.shields.io/badge/license-Elastic--2.0-blue)](LICENSE)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows%2064--bit-lightgrey)
 [![Build](https://github.com/Fabianhad/OSTVisualizer-Win/actions/workflows/architecture.yml/badge.svg)](https://github.com/Fabianhad/OSTVisualizer-Win/actions/workflows/architecture.yml)
@@ -51,7 +51,7 @@ by Windows; a dark application palette cannot force those surfaces to be dark.
 
 Download the latest installer from the [download page](https://fabianhad.com/ost3d/download):
 
-- **`OSTVisualizer-v1.5.0-windows-x64.msi`** -- Windows 64-bit installer (Windows 10+); install it for everyone who uses the computer or only for you (see [Installer](#installer))
+- **`OSTVisualizer-v1.5.1-windows-x64.msi`** -- Windows 64-bit installer (Windows 10+); install it for everyone who uses the computer or only for you (see [Installer](#installer))
 
 > A [commercial license](https://fabianhad.com/ost3d/download) is required for production use. See [Licensing](#licensing).
 
@@ -613,10 +613,10 @@ install needs that approval as well; upgrading a per-user install does not.
 Silent installs (all users is the default):
 
 ```powershell
-msiexec /i OSTVisualizer-v1.5.0-windows-x64.msi /qn                                       # all users; run it elevated
-msiexec /i OSTVisualizer-v1.5.0-windows-x64.msi /qn ALLUSERS=2 MSIINSTALLPERUSER=1         # only the current user; no elevation
-msiexec /i OSTVisualizer-v1.5.0-windows-x64.msi /qn INSTALLDIR="D:\Apps\OST Visualizer\"   # either scope, another folder
-msiexec /x OSTVisualizer-v1.5.0-windows-x64.msi /qn                                       # uninstall, from the account that installed a per-user copy
+msiexec /i OSTVisualizer-v1.5.1-windows-x64.msi /qn                                       # all users; run it elevated
+msiexec /i OSTVisualizer-v1.5.1-windows-x64.msi /qn ALLUSERS=2 MSIINSTALLPERUSER=1         # only the current user; no elevation
+msiexec /i OSTVisualizer-v1.5.1-windows-x64.msi /qn INSTALLDIR="D:\Apps\OST Visualizer\"   # either scope, another folder
+msiexec /x OSTVisualizer-v1.5.1-windows-x64.msi /qn                                       # uninstall, from the account that installed a per-user copy
 ```
 
 An all-users install and a per-user install never sit side by side: setup

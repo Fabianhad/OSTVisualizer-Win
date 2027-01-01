@@ -516,8 +516,6 @@ def _same_setting(first: object, second: object) -> bool:
 
 @dataclass(eq=False)
 class SettingBase:
-    """The stored value a waiting page or layer edit started from."""
-
     database_id: str
     resource: ResourceRef
     values: dict[str, object]
@@ -538,8 +536,6 @@ class SettingBase:
 
 
 class SettingBases:
-    """The bases of the page and layer edits that are still unanswered."""
-
     def __init__(self) -> None:
         self._waiting: WeakSet[SettingBase] = WeakSet()
         self._not_shown: dict[tuple[str, ResourceRef], set[str]] = {}
@@ -668,8 +664,6 @@ def _page_scale(page: Page | None) -> PageScale:
 
 @dataclass(frozen=True)
 class _StoredPositionScales:
-    """How positions drawn at one page scale convert to the stored page scale."""
-
     refusal: str
     changes: dict[str, tuple[PageScale, PageScale] | None]
     pages_by_item: dict[str, str]
@@ -756,8 +750,6 @@ def _setting_conflict(
 
 
 class _SettingChangedElsewhere(Exception):
-    """Another session changed the setting, so the write rolls back."""
-
     def __init__(self, resource: ResourceRef) -> None:
         super().__init__(resource)
         self.resource = resource
@@ -1435,7 +1427,6 @@ class ProjectWriteService(DatabaseMutationWriteService):
         *,
         next_project_uid: str | None = None,
     ) -> WriteReloadResult:
-        """Copy a bid; next_project_uid names the project a paste moves the copy to."""
         resources = (ResourceRef("bid", bid_uid, int(bid_uid)),)
         if next_project_uid is not None:
             resources += (ResourceRef("project_bids", next_project_uid),)

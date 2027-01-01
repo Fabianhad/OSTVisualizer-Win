@@ -132,7 +132,6 @@ class BaseWriteService:
         page_scale_uids: tuple[str, ...] = (),
         external_change: bool = False,
     ) -> None:
-        # Waiting settings and Undo steps of a replaced bid must not reach the new one.
         options = {"external_change": True} if external_change else {}
         self._event_bus.publish(
             AppEvents.DATABASE_REFRESHED,

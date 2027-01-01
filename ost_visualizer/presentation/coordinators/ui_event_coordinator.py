@@ -3852,7 +3852,6 @@ class UIEventCoordinator:
         return False
 
     def _drop_names_typed_for_the_replaced_bid(self) -> None:
-        # The new bid can have a condition or layer of the same number.
         for sidebar in (
             self._sidebar.conditions_sidebar,
             self._sidebar.bid_layers_sidebar,
@@ -3865,7 +3864,6 @@ class UIEventCoordinator:
             return
         window = QtWidgets.QApplication.activeModalWidget()
         if isinstance(window, QtWidgets.QDialog):
-            # An open window still shows the replaced bid and can save it.
             window.finished.connect(
                 self._forget_replaced_bid_once_no_window_is_open,
                 QtCore.Qt.ConnectionType.QueuedConnection,

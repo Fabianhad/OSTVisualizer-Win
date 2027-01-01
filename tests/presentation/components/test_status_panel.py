@@ -7,7 +7,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
 from ost_visualizer.presentation.components.status_panel import StatusPanel
-from ost_visualizer.presentation.config import LOCK_REFUSAL_NOTICE_MS
+from ost_visualizer.presentation.config import (
+    LOCK_REFUSAL_NOTICE_MS,
+    STATUS_BAR_MARGINS,
+)
 from ost_visualizer.presentation.texts import (
     STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_WAS_NOT_SAVED,
     STATUS_PANEL_STATUS_ACTIVATED,
@@ -940,6 +943,23 @@ class StatusPanelNoticeWidthTests(unittest.TestCase):
                 self.panel.show_unsaved_change_notice,
             ),
         }
+
+    def test_the_texts_fill_the_room_between_the_margins_of_the_bar(self):
+        self.window.resize(900, 60)
+        self.window.show()
+        self.app.processEvents()
+        margins = self.panel.layout().contentsMargins()
+        self.assertEqual(margins, QtCore.QMargins(*STATUS_BAR_MARGINS))
+        for label in (
+            self.panel.date_label,
+            self.panel.page_info_label,
+            self.panel.license_label,
+        ):
+            self.assertTrue(label.alignment() & QtCore.Qt.AlignmentFlag.AlignVCenter)
+            below = self.panel.height() - label.geometry().bottom() - 1
+            self.assertEqual(
+                (label.geometry().top(), below), (margins.top(), margins.bottom())
+            )
 
     def test_long_notices_never_widen_the_window(self):
         for width in (700, 900, 1300):

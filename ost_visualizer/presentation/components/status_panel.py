@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..config import INLINE_MARGINS, LOCK_REFUSAL_NOTICE_MS, NO_SPACING
+from ..config import LOCK_REFUSAL_NOTICE_MS, NO_SPACING, STATUS_BAR_MARGINS
 from ..texts import (
     STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_IS_UNCERTAIN,
     STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_WAS_NOT_SAVED,
@@ -194,7 +194,7 @@ class StatusPanel(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QtWidgets.QHBoxLayout(self)
-        layout.setContentsMargins(*INLINE_MARGINS)
+        layout.setContentsMargins(*STATUS_BAR_MARGINS)
         layout.setSpacing(NO_SPACING)
         self.date_label = QtWidgets.QLabel()
         self.page_info_label = QtWidgets.QLabel("")

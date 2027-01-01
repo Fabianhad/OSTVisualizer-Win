@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.1 Unreleased
+## 1.5.1 2026-12-31
 
 ### Fixed
 
@@ -359,6 +359,8 @@
   condition note with a character that cannot be stored is not saved, and the
   message names the character. An .ost or .osp file with such a character in a
   note or comment is not imported.
+- **Accented letters in notes.** Accented letters in bid, condition and zone notes
+  typed in 1.5.0 show wrongly until you type them again.
 - **Dimensions in meters.** In a metric bid, a condition dimension such as "3 m"
   is read as 3000 mm instead of 3 mm.
 - **Undo of a delete.** A dimension, line or arrow gets its links to takeoffs back,
@@ -473,6 +475,8 @@
 - **Elevations with feet only.** A name such as "Wall @T 10'" is now read as 10
   feet everywhere. Conditions stored with feet only change from height 0 to
   their real height.
+- **Feet after a plain @.** Names that end in feet after a plain @, such as
+  "Posts @ 8'", are now read as 8 feet.
 - **Import of .ost and .osp files.** Records without a bid number are no longer
   shown in a shared database, as in an Access database. A file is refused, and
   nothing is stored, when a takeoff or area needs such a record and the bid
@@ -509,4 +513,6 @@
   Accept, and a proposal is refused when its drawing file was replaced meanwhile.
 - **Summary CSV columns.** The file starts with a header row, and heights are
   plain numbers in the unit of the bid, with the unit in the header.
+- **More room in the main window.** The empty borders around the tabs below the main
+  toolbar are gone.
 - **Scale lists.** The scale lists offer 6" = 1'-0", 12" = 1'-0" and 1" = 200'.

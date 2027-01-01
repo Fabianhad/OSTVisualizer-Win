@@ -67,7 +67,6 @@ class OstAggregate:
             and after is not None
             and before.guid != after.guid
         ):
-            # Undo steps and waiting settings still belong to the bid of the old name.
             self.replaced_bid_name = before.name
 
     def _open_bid_info(self) -> HierarchyBidInfo | None:

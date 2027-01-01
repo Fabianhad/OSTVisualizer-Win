@@ -234,7 +234,7 @@ class DefaultLayoutTests(SidebarPanelCase):
                 toggle.setChecked(False)
             self.app.processEvents()
             center = window._view_stack.parentWidget()
-            self.assertEqual(center.mapTo(window, QtCore.QPoint()).x(), 5)
+            self.assertEqual(center.mapTo(window, QtCore.QPoint()).x(), 0)
             window.set_pan_sidebar_visible(True)
             self.app.processEvents()
             self.assertEqual(self.frame(PAN_PANEL.key).width(), 410)

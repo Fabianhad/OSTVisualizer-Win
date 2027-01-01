@@ -1342,7 +1342,6 @@ class ProjectDataService:
         )
 
     def find_settled_bid_guid(self, bid_ref: BidRef) -> str | None:
-        """The listed GUID, or None while a save of the replaced open bid is refused."""
         if bid_ref == self.model.current_bid_ref and self.is_open_bid_replaced():
             return None
         bid_info = self.model.find_bid_info(bid_ref)
@@ -1356,7 +1355,6 @@ class ProjectDataService:
 
     @contextmanager
     def listed_names_held(self) -> Iterator[None]:
-        """Keep the names of the click for a command that can read the list again."""
         if self._held_names is not None:
             yield
             return
@@ -1373,12 +1371,10 @@ class ProjectDataService:
             self._held_files = []
 
     def hold_own_copy(self, file_path: str, bid_uid: str) -> None:
-        """The number of an own copy can still show a deleted bid in the list."""
         if self._held_names is not None:
             self._held_names[normalize_path(file_path), bid_uid, False] = None
 
     def find_listed_file(self, file_path: str) -> HierarchyFileEntry | None:
-        """The file as it was read before the command that runs now."""
         return self._file_entry(
             self._held_files or self.model.get_hierarchy_data().loaded_files, file_path
         )

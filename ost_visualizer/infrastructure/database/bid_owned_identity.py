@@ -51,8 +51,6 @@ def _fetch_uid_rows(cursor, table: str, columns: str, uid_ints: Sequence[int]):
 
 
 class DamagedBidRowError(RuntimeError):
-    """A persisted bid-owned row cannot be read as part of its bid."""
-
     def __init__(self, message: str, row: DamagedRow | None = None) -> None:
         super().__init__(message)
         self.row = row
